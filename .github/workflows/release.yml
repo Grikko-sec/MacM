@@ -1,0 +1,63 @@
+# v로 시작하는 태그(예: v0.2.0)를 올리면 앱을 빌드해 GitHub Releases에 올리고,
+# Sparkle이 읽는 appcast.xml을 함께 올린다. 앱은 releases/latest/download/appcast.xml을 확인한다.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: MacM
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 버전 확인
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          plist="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          [ "$version" = "$plist" ] || { echo "태그($version)와 Info.plist($plist)가 다릅니다"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: 테스트
+        run: swift test
+
+      - name: 빌드
+        run: scripts/bundle.sh release
+
+      - name: 압축과 서명
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          zip="MacM-$VERSION.zip"
+          ditto -c -k --keepParent build/MacM.app "$zip"
+          sig="$(echo "$SPARKLE_PRIVATE_KEY" | .build/artifacts/sparkle/Sparkle/bin/sign_update --ed-key-file - "$zip")"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$zip"
+          cat > appcast.xml <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>MacM</title>
+              <item>
+                <title>MacM $VERSION</title>
+                <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
+                <sparkle:version>$VERSION</sparkle:version>
+                <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+                <link>https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}</link>
+                <enclosure url="$url" $sig type="application/octet-stream"/>
+              </item>
+            </channel>
+          </rss>
+          EOF
+
+      - name: 릴리스 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "MacM-$VERSION.zip" appcast.xml --title "MacM $VERSION" --generate-notes

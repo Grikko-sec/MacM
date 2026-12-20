@@ -1,9 +1,12 @@
 import MacMCore
+import Sparkle
 import SwiftUI
 
 @main
 struct MacMApp: App {
     @State private var workspace = Workspace()
+    /// GitHub Releases의 appcast.xml을 한 시간마다 확인하고, 새 버전은 받아 두었다가 앱을 끌 때 설치한다(Info.plist의 SU 키).
+    private let updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 
     var body: some Scene {
         Window("MacM", id: "main") {
@@ -11,7 +14,12 @@ struct MacMApp: App {
                 .frame(minWidth: 720, minHeight: 420)
         }
         .defaultSize(Self.defaultWindowSize)
-        .commands { AppCommands(workspace: workspace) }
+        .commands {
+            AppCommands(workspace: workspace)
+            CommandGroup(after: .appInfo) {
+                Button("업데이트 확인…") { updater.checkForUpdates(nil) }
+            }
+        }
 
         Settings {
             SettingsView(workspace: workspace)
