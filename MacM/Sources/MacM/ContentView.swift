@@ -175,13 +175,9 @@ struct Sidebar: View {
             Label {
                 Text(name).lineLimit(1).truncationMode(.middle)
             } icon: {
-                if FavoritesStore.isHome(folder) {
-                    Image(systemName: "house").foregroundStyle(Color.accentColor).frame(width: 16, height: 16)
-                } else {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: folder.path))
-                        .resizable()
-                        .frame(width: 16, height: 16)
-                }
+                Image(systemName: FavoritesStore.symbol(for: folder))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 16, height: 16)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -294,7 +290,7 @@ struct StartFolderRow: View {
                 .fixedSize()
                 if !path.isEmpty {
                     HStack {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 16, height: 16)
+                        Image(systemName: FavoritesStore.symbol(for: URL(filePath: path))).foregroundStyle(Color.accentColor)
                         Text(FavoritesStore.name(for: URL(filePath: path)))
                             .help(path)
                         Button("변경…", action: choose)

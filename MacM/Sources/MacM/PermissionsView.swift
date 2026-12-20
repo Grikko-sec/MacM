@@ -72,9 +72,7 @@ struct PermissionsView: View {
                     }
                     Spacer()
                     if item.status != .allowed {
-                        Button(item.id == "notifications" && item.status == .unknown ? "요청" : "시스템 설정 열기") {
-                            open(item)
-                        }
+                        Button(buttonTitle(item)) { open(item) }
                     }
                 }
             }
@@ -96,7 +94,21 @@ struct PermissionsView: View {
         }
     }
 
+    private static let folders = ["desktop": "Desktop", "documents": "Documents", "downloads": "Downloads"]
+
+    private func buttonTitle(_ item: Item) -> String {
+        guard item.status == .unknown else { return "시스템 설정 열기" }
+        return item.id == "notifications" ? "요청" : "확인"
+    }
+
     private func open(_ item: Item) {
+        // 폴더는 눌렀을 때만 읽어 본다. 아직 묻지 않았다면 이때 시스템이 한 번 묻는다.
+        if let name = Self.folders[item.id], item.status == .unknown {
+            let path = FileManager.default.homeDirectoryForCurrentUser.appending(path: name).path
+            let ok = (try? FileManager.default.contentsOfDirectory(atPath: path)) != nil
+            if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].status = ok ? .allowed : .denied }
+            return
+        }
         if item.id == "notifications", item.status == .unknown {
             Task {
                 _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
@@ -110,17 +122,10 @@ struct PermissionsView: View {
     private func check() async {
         checking = true
         defer { checking = false }
-        let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser
-        // 폴더 권한은 실제로 읽어 보며 확인한다. 아직 묻지 않았다면 이때 시스템이 묻는다.
-        let results = await Task.detached { () -> [String: Bool] in
-            func canRead(_ path: String) -> Bool { (try? FileManager.default.contentsOfDirectory(atPath: path)) != nil }
-            return [
-                "fullDisk": canRead("/Library/Application Support/com.apple.TCC"),
-                "desktop": canRead(home.appending(path: "Desktop").path),
-                "documents": canRead(home.appending(path: "Documents").path),
-                "downloads": canRead(home.appending(path: "Downloads").path),
-            ]
+        // 전체 디스크 접근은 묻는 창 없이 확인된다. 허용돼 있으면 세 폴더도 함께 허용된 것이다.
+        // 폴더를 미리 읽으면 데스크탑·문서·다운로드마다 묻는 창이 떠서, 폴더는 ‘확인’을 누를 때만 읽는다.
+        let fullDisk = await Task.detached {
+            (try? FileManager.default.contentsOfDirectory(atPath: "/Library/Application Support/com.apple.TCC")) != nil
         }.value
         let notification = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         for index in items.indices {
@@ -131,8 +136,10 @@ struct PermissionsView: View {
                 case .denied: .denied
                 default: .unknown
                 }
-            } else if let ok = results[id] {
-                items[index].status = ok ? .allowed : .denied
+            } else if id == "fullDisk" {
+                items[index].status = fullDisk ? .allowed : .denied
+            } else if fullDisk {
+                items[index].status = .allowed
             }
         }
     }

@@ -515,8 +515,7 @@ final class PanelView: NSView {
             item.keyEquivalentModifierMask = .command
             item.representedObject = folder
             item.target = self
-            item.image = NSWorkspace.shared.icon(forFile: folder.path)
-            item.image?.size = NSSize(width: 16, height: 16)
+            item.image = NSImage(systemSymbolName: FavoritesStore.symbol(for: folder), accessibilityDescription: nil)
             item.toolTip = folder.path
             menu.addItem(item)
         }
@@ -528,8 +527,7 @@ final class PanelView: NSView {
                 let item = NSMenuItem(title: name, action: #selector(openFavorite(_:)), keyEquivalent: "")
                 item.representedObject = volume
                 item.target = self
-                item.image = NSWorkspace.shared.icon(forFile: volume.path)
-                item.image?.size = NSSize(width: 16, height: 16)
+                item.image = NSImage(systemSymbolName: FavoritesStore.symbol(for: volume), accessibilityDescription: nil)
                 menu.addItem(item)
             }
         }

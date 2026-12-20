@@ -619,6 +619,25 @@ final class FavoritesStore {
         folder.standardizedFileURL.path == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
     }
 
+    /// 즐겨찾기·볼륨 아이콘. Finder 사이드바처럼 기호를 쓴다.
+    /// 폴더의 실제 아이콘을 읽으면 데스크탑·문서·다운로드 접근 권한을 묻는 창이 뜨므로 디스크를 읽지 않는다.
+    static func symbol(for folder: URL) -> String {
+        if isHome(folder) { return "house" }
+        let fm = FileManager.default
+        let known: [(FileManager.SearchPathDirectory, String)] = [
+            (.desktopDirectory, "menubar.dock.rectangle"), (.documentDirectory, "doc"),
+            (.downloadsDirectory, "arrow.down.circle"), (.picturesDirectory, "photo"),
+            (.musicDirectory, "music.note"), (.moviesDirectory, "film"),
+        ]
+        for (directory, symbol) in known where fm.urls(for: directory, in: .userDomainMask).first?.path == folder.path {
+            return symbol
+        }
+        if folder.path == "/Applications" { return "square.grid.2x2" }
+        if folder.path == "/" { return "internaldrive" }
+        if folder.path.hasPrefix("/Volumes/"), folder.deletingLastPathComponent().path == "/Volumes" { return "externaldrive" }
+        return "folder"
+    }
+
     /// 즐겨찾기에 보일 이름. 홈 폴더는 계정 이름 대신 ‘홈’.
     static func name(for folder: URL) -> String {
         isHome(folder) ? "홈" : FileManager.default.displayName(atPath: folder.path)
