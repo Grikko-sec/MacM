@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import os
-@testable import DukanCore
+@testable import MacMCore
 
 /// 테스트마다 임시 폴더에 src/ dst/ 를 만든다.
 private final class Sandbox {
@@ -11,7 +11,7 @@ private final class Sandbox {
     private let fm = FileManager.default
 
     init() throws {
-        root = fm.temporaryDirectory.appending(path: "dukan-op-\(UUID().uuidString)")
+        root = fm.temporaryDirectory.appending(path: "macm-op-\(UUID().uuidString)")
         src = root.appending(path: "src")
         dst = root.appending(path: "dst")
         try fm.createDirectory(at: src, withIntermediateDirectories: true)

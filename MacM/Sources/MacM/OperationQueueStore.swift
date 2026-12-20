@@ -1,4 +1,4 @@
-import DukanCore
+import MacMCore
 import Foundation
 import Observation
 

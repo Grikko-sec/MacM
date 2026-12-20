@@ -5,13 +5,13 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ko</string>
 	<key>CFBundleDisplayName</key>
-	<string>두칸</string>
+	<string>MacM</string>
 	<key>CFBundleName</key>
-	<string>두칸</string>
+	<string>MacM</string>
 	<key>CFBundleExecutable</key>
-	<string>Dukan</string>
+	<string>MacM</string>
 	<key>CFBundleIdentifier</key>
-	<string>app.dukan.Dukan</string>
+	<string>io.github.grikko-sec.MacM</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>

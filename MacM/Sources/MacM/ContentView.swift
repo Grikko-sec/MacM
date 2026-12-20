@@ -1,4 +1,4 @@
-import DukanCore
+import MacMCore
 import SwiftUI
 
 struct ContentView: View {

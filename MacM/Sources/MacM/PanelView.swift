@@ -1,5 +1,5 @@
 import AppKit
-import DukanCore
+import MacMCore
 import UniformTypeIdentifiers
 
 /// 패널 하나: 경로 막대, 필터 칸, 파일 목록. 시스템 컨트롤과 의미 기반 색만 쓴다.

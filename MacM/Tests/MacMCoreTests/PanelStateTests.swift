@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import DukanCore
+@testable import MacMCore
 
 private func folder(_ path: String) -> URL { URL(filePath: path, directoryHint: .isDirectory) }
 private func dir(_ path: String) -> FileItem { FileItem(url: folder(path), isFolder: true) }
@@ -159,7 +159,7 @@ private func loaded(_ items: [FileItem], at path: String = "/root") -> PanelStat
 @Suite struct DirectoryReaderTests {
     @Test func 종류를_구분해_읽는다() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appending(path: "dukan-\(UUID().uuidString)")
+        let root = fm.temporaryDirectory.appending(path: "macm-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: root) }
         try fm.createDirectory(at: root.appending(path: "sub"), withIntermediateDirectories: true)
         try fm.createDirectory(at: root.appending(path: "Tool.app/Contents"), withIntermediateDirectories: true)

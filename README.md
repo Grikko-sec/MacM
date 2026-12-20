@@ -1,4 +1,4 @@
-# 두칸 (가칭)
+# MacM
 
 Mdir에서 출발한 macOS용 두 패널 파일 관리자입니다. 키보드만으로 두 폴더를 오가며 파일을 고르고 복사·이동합니다.
 기획과 진행 내역은 [Mdir_macOS_Swift_Plan.md](Mdir_macOS_Swift_Plan.md)에 있습니다.
@@ -11,13 +11,13 @@ Mdir에서 출발한 macOS용 두 패널 파일 관리자입니다. 키보드만
 ## 빌드와 실행
 
 ```sh
-cd Dukan
+cd MacM
 swift test                     # 단위 테스트
-scripts/bundle.sh release      # build/두칸.app 생성
-open build/두칸.app
+scripts/bundle.sh release      # build/MacM.app 생성
+open build/MacM.app
 ```
 
-`Dukan/Package.swift`를 Xcode에서 열어도 됩니다.
+`MacM/Package.swift`를 Xcode에서 열어도 됩니다.
 
 ## 현재 상태
 

@@ -1,5 +1,5 @@
 import AppKit
-import DukanCore
+import MacMCore
 
 /// 목록이 포커스를 가진 동안에만 키를 명령으로 해석한다. 전역 키 감시는 하지 않는다.
 final class FileTableView: NSTableView {

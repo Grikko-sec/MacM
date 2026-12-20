@@ -160,7 +160,7 @@ public enum FileActions {
         let fm = FileManager.default
         if newName.lowercased() == url.lastPathComponent.lowercased() {
             // 대소문자를 구분하지 않는 볼륨에서는 같은 항목으로 보이므로 임시 이름을 거친다.
-            let temp = folder.appending(path: ".\(UUID().uuidString).dukan-rename")
+            let temp = folder.appending(path: ".\(UUID().uuidString).macm-rename")
             try fm.moveItem(at: url, to: temp)
             do {
                 try fm.moveItem(at: temp, to: target)

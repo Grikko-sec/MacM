@@ -173,7 +173,7 @@ public enum OperationExecutor {
                 return .done(target)
             }
             // 임시 이름으로 끝까지 복사한 뒤에만 최종 이름을 붙인다. 교체 시 기존 파일은 그때까지 보존된다.
-            let temp = destination.appending(path: ".\(source.lastPathComponent).dukan-\(UUID().uuidString.prefix(8))")
+            let temp = destination.appending(path: ".\(source.lastPathComponent).macm-\(UUID().uuidString.prefix(8))")
             do {
                 try copyItem(from: source, to: temp, cancel: cancel, copied: copied)
                 if replacing {

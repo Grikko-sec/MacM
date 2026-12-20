@@ -1,4 +1,4 @@
-import DukanCore
+import MacMCore
 import SwiftUI
 
 /// 창에 붙는 시트. Return은 기본 버튼, Esc는 취소.

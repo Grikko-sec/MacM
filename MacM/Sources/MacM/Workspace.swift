@@ -1,5 +1,5 @@
 import AppKit
-import DukanCore
+import MacMCore
 import Observation
 
 enum Side {

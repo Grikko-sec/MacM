@@ -1,12 +1,12 @@
-import DukanCore
+import MacMCore
 import SwiftUI
 
 @main
-struct DukanApp: App {
+struct MacMApp: App {
     @State private var workspace = Workspace()
 
     var body: some Scene {
-        Window("두칸", id: "main") {
+        Window("MacM", id: "main") {
             ContentView(workspace: workspace)
                 .frame(minWidth: 720, minHeight: 420)
         }
