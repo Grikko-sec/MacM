@@ -14,6 +14,8 @@ final class PanelView: NSView {
     private let newTabButton = NSButton()
     private let pathControl = NSPathControl()
     private let favoriteButton = NSButton()
+    private let backButton = NSButton()
+    private let forwardButton = NSButton()
     private let pathLabel = NSTextField(wrappingLabelWithString: "")
     private let searchField = NSSearchField()
     private let scrollView = NSScrollView()
@@ -102,6 +104,20 @@ final class PanelView: NSView {
         favoriteButton.target = self
         favoriteButton.action = #selector(showFavorites)
         favoriteButton.toolTip = "즐겨찾기"
+
+        // 경로 막대 왼쪽: 이 패널에서 뒤로(⌘[)·앞으로(⌘]).
+        for (button, symbol, title, action) in [
+            (backButton, "chevron.left", "뒤로 (⌘[)", #selector(backClicked)),
+            (forwardButton, "chevron.right", "앞으로 (⌘])", #selector(forwardClicked)),
+        ] {
+            button.bezelStyle = .accessoryBarAction
+            button.isBordered = false
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            button.refusesFirstResponder = true
+            button.target = self
+            button.action = action
+            button.toolTip = title
+        }
 
         viewControl.segmentCount = 2
         viewControl.setImage(NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "목록 보기"), forSegment: 0)
@@ -212,7 +228,7 @@ final class PanelView: NSView {
         gridScroll.drawsBackground = false
         gridScroll.isHidden = true
 
-        let pathRow = NSStackView(views: [pathControl, favoriteButton, viewControl])
+        let pathRow = NSStackView(views: [backButton, forwardButton, pathControl, favoriteButton, viewControl])
         pathRow.orientation = .horizontal
         pathRow.spacing = 4
 
@@ -296,6 +312,8 @@ final class PanelView: NSView {
         renderTabs()
         renderViewMode()
         if pathControl.url?.path != state.folder.path { pathControl.url = state.folder }
+        if backButton.isEnabled == state.backStack.isEmpty { backButton.isEnabled = !state.backStack.isEmpty }
+        if forwardButton.isEnabled == state.forwardStack.isEmpty { forwardButton.isEnabled = !state.forwardStack.isEmpty }
         let fullPath = state.cursorItem?.url.path ?? state.folder.path
         if pathLabel.stringValue != fullPath { pathLabel.stringValue = fullPath }
         let isFavorite = workspace.favorites.contains(state.folder)
@@ -769,6 +787,15 @@ final class PanelView: NSView {
     }
 
     // MARK: 마우스
+
+    @objc private func backClicked() { historyClicked(.back) }
+    @objc private func forwardClicked() { historyClicked(.forward) }
+
+    private func historyClicked(_ kind: PanelState.NavigationKind) {
+        activate()
+        panel.navigate(kind)
+        window?.makeFirstResponder(focusView)
+    }
 
     @objc private func pathClicked() {
         guard let url = pathControl.clickedPathItem?.url, url.path != panel.state.folder.path else { return }
