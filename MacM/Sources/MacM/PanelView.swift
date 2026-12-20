@@ -12,6 +12,7 @@ final class PanelView: NSView {
 
     private let tabControl = NSSegmentedControl()
     private let newTabButton = NSButton()
+    private let closeTabButton = NSButton()
     private let pathControl = NSPathControl()
     private let favoriteButton = NSButton()
     private let backButton = NSButton()
@@ -98,6 +99,13 @@ final class PanelView: NSView {
         newTabButton.target = self
         newTabButton.action = #selector(newTabClicked)
         newTabButton.toolTip = "새 탭 (⌥⌘T) · 최대 \(PanelModel.maxTabs)개"
+        closeTabButton.bezelStyle = .accessoryBarAction
+        closeTabButton.isBordered = false
+        closeTabButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "탭 닫기")
+        closeTabButton.refusesFirstResponder = true
+        closeTabButton.target = self
+        closeTabButton.action = #selector(closeTabClicked)
+        closeTabButton.toolTip = "선택한 탭 닫기 (⌘W) · 탭을 우클릭해도 닫을 수 있습니다"
 
         pathControl.pathStyle = .standard
         pathControl.refusesFirstResponder = true
@@ -240,7 +248,7 @@ final class PanelView: NSView {
         pathRow.orientation = .horizontal
         pathRow.spacing = 4
 
-        let tabRow = NSStackView(views: [tabControl, newTabButton])
+        let tabRow = NSStackView(views: [tabControl, closeTabButton, newTabButton])
         tabRow.orientation = .horizontal
         tabRow.distribution = .fill
         tabRow.spacing = 4
@@ -441,6 +449,8 @@ final class PanelView: NSView {
         }
         if tabControl.selectedSegment != panel.selectedTab { tabControl.selectedSegment = panel.selectedTab }
         newTabButton.isEnabled = panel.tabs.count < PanelModel.maxTabs
+        // 탭이 하나뿐이면 닫을 탭이 없으니 숨긴다.
+        closeTabButton.isHidden = panel.tabs.count < 2
     }
 
     @objc private func tabClicked() {
@@ -450,6 +460,12 @@ final class PanelView: NSView {
     }
 
     @objc private func newTabClicked() { _ = handle(.newTab) }
+
+    @objc private func closeTabClicked() {
+        activate()
+        if !panel.closeTab() { NSSound.beep() }
+        window?.makeFirstResponder(focusView)
+    }
 
     @objc private func closeTabFromMenu(_ sender: NSMenuItem) {
         activate()
