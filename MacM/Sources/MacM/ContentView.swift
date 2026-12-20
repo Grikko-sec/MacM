@@ -64,6 +64,9 @@ struct StatusBar: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 12)
+            if let free = workspace.active.freeSpace {
+                Text("남은 공간 \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file))").lineLimit(1)
+            }
             if let queueText {
                 Text(queueText).lineLimit(1)
             }

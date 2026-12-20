@@ -17,10 +17,13 @@ public struct FileItem: Identifiable, Hashable, Sendable {
     /// 폴더와 패키지는 계산하지 않으므로 nil.
     public let size: Int64?
     public let modified: Date?
+    /// Finder 태그.
+    public let tags: [FileTag]
 
     public init(
         url: URL, name: String? = nil, isFolder: Bool, isPackage: Bool = false,
-        isHidden: Bool = false, isSymlink: Bool = false, size: Int64? = nil, modified: Date? = nil
+        isHidden: Bool = false, isSymlink: Bool = false, size: Int64? = nil, modified: Date? = nil,
+        tags: [FileTag] = []
     ) {
         self.id = url.path
         self.url = url
@@ -31,6 +34,7 @@ public struct FileItem: Identifiable, Hashable, Sendable {
         self.isSymlink = isSymlink
         self.size = size
         self.modified = modified
+        self.tags = tags
     }
 
     /// 폴더는 항상 먼저. 같은 값이면 Finder와 같은 이름 순서로 정한다.

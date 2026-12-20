@@ -1,6 +1,7 @@
 import AppKit
 import MacMCore
 import Observation
+import UserNotifications
 
 enum Side {
     case left, right
@@ -14,11 +15,18 @@ final class PanelModel {
     /// 300ms 이상 걸리는 탐색만 ‘불러오는 중’으로 보여 줘서 로컬 이동 때 깜박이지 않게 한다.
     private(set) var isSlowLoading = false
     var isFilterVisible = false
+    /// 탭마다의 상태. 선택된 탭의 최신 상태는 `state`에 있고, 이 배열의 같은 자리는 탭을 바꿀 때 갱신한다.
+    private(set) var tabs: [PanelState] = []
+    private(set) var selectedTab = 0
+    static let maxTabs = 5
+    /// 현재 폴더가 있는 볼륨의 남은 공간.
+    private(set) var freeSpace: Int64?
     /// 마지막 폴더를 기억하는 키. 다음 실행 때 이 폴더에서 시작한다.
     @ObservationIgnored private let defaultsKey: String
     @ObservationIgnored private var watcher: DispatchSourceFileSystemObject?
     @ObservationIgnored private var watchedPath: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var sizeCancel: CancellationFlag?
 
     init(defaultsKey: String) {
         self.defaultsKey = defaultsKey
@@ -27,7 +35,62 @@ final class PanelModel {
         let folder = saved.flatMap { FileSystem.isDirectory($0.resolvingSymlinksInPath()) ? $0 : nil }
             ?? FileManager.default.homeDirectoryForCurrentUser
         state = PanelState(folder: folder)
+        // 지난번 탭들. 선택된 탭은 위에서 정한 폴더로 연다.
+        let defaults = UserDefaults.standard
+        let savedTabs = (defaults.stringArray(forKey: defaultsKey + "Tabs") ?? [])
+            .map { URL(filePath: $0, directoryHint: .isDirectory) }
+            .filter { FileSystem.isDirectory($0.resolvingSymlinksInPath()) }
+            .prefix(Self.maxTabs)
+        tabs = savedTabs.map { PanelState(folder: $0) }
+        selectedTab = min(defaults.integer(forKey: defaultsKey + "Tab"), max(0, tabs.count - 1))
+        if tabs.isEmpty { tabs = [state] } else { tabs[selectedTab] = state }
         navigate(.reload)
+    }
+
+    /// 탭 제목에 쓸 폴더 이름. 선택된 탭은 현재 상태를 쓴다.
+    func tabFolder(_ index: Int) -> URL { index == selectedTab ? state.folder : tabs[index].folder }
+
+    func newTab() -> Bool {
+        guard tabs.count < Self.maxTabs else { return false }
+        tabs[selectedTab] = state
+        tabs.insert(PanelState(folder: state.folder), at: selectedTab + 1)
+        select(tab: selectedTab + 1, saving: false)
+        return true
+    }
+
+    func closeTab(_ index: Int? = nil) -> Bool {
+        let index = index ?? selectedTab
+        guard tabs.count > 1, tabs.indices.contains(index) else { return false }
+        tabs[selectedTab] = state
+        tabs.remove(at: index)
+        // 앞쪽 탭을 닫으면 번호가 당겨지고, 선택된 탭을 닫으면 그 자리(끝이면 앞) 탭으로 간다.
+        let next = index < selectedTab ? selectedTab - 1 : min(selectedTab, tabs.count - 1)
+        select(tab: next, saving: false)
+        return true
+    }
+
+    func select(tab index: Int, saving: Bool = true) {
+        guard tabs.indices.contains(index) else { return }
+        if saving, tabs.indices.contains(selectedTab) { tabs[selectedTab] = state }
+        selectedTab = index
+        state = tabs[index]
+        isFilterVisible = false
+        saveTabs()
+        navigate(.reload)
+    }
+
+    func cycleTab(by step: Int) -> Bool {
+        guard tabs.count > 1 else { return false }
+        select(tab: (selectedTab + step + tabs.count) % tabs.count)
+        return true
+    }
+
+    private func saveTabs() {
+        var folders = tabs.map(\.folder.path)
+        if folders.indices.contains(selectedTab) { folders[selectedTab] = state.folder.path }
+        UserDefaults.standard.set(folders, forKey: defaultsKey + "Tabs")
+        UserDefaults.standard.set(selectedTab, forKey: defaultsKey + "Tab")
+        UserDefaults.standard.set(state.folder.path, forKey: defaultsKey)
     }
 
     var displayName: String { FileManager.default.displayName(atPath: state.folder.path) }
@@ -57,9 +120,10 @@ final class PanelModel {
             errorMessage = nil
             if request.kind != .reload {
                 isFilterVisible = false
-                UserDefaults.standard.set(state.folder.path, forKey: defaultsKey)
+                saveTabs()
             }
             watch(state.folder)
+            updateFreeSpace()
         case .failure(let error):
             guard state.fail(request) else { return }
             errorMessage = Self.message(for: error, folder: request.folder)
@@ -74,6 +138,33 @@ final class PanelModel {
             return "‘\(name)’ 폴더를 열 권한이 없습니다."
         }
         return "‘\(name)’ 폴더를 열 수 없습니다. \(nsError.localizedDescription)"
+    }
+
+    private func updateFreeSpace() {
+        let folder = state.folder
+        Task {
+            let space = await Task.detached {
+                (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                    .volumeAvailableCapacityForImportantUsage
+            }.value
+            if state.folder == folder { freeSpace = space }
+        }
+    }
+
+    /// 폴더 크기를 하나씩 계산해 목록에 채운다. 다른 폴더로 가면 그만둔다.
+    func calculateSizes(_ folders: [FileItem]) {
+        sizeCancel?.cancel()
+        let cancel = CancellationFlag()
+        sizeCancel = cancel
+        let parent = state.folder
+        Task {
+            for item in folders {
+                let url = item.url
+                let size = await Task.detached(priority: .utility) { FolderSize.measure(url, cancel: cancel) }.value
+                guard let size, !cancel.isCancelled, state.folder == parent else { return }
+                state.setFolderSize(size, for: item.id)
+            }
+        }
     }
 
     /// 파일 작업 뒤 다시 읽는다. 사용자가 다른 폴더로 이동 중이면 그 결과를 기다린다.
@@ -111,6 +202,7 @@ final class PanelModel {
     }
 
     func setCursor(_ id: FileItem.ID) { state.setCursor(id) }
+    func setMarks(_ ids: Set<FileItem.ID>) { state.setMarks(ids) }
     func setSort(_ key: SortKey, ascending: Bool) { state.setSort(key, ascending: ascending) }
     func markAllVisible() { state.markAllVisible() }
     func clearMarks() { state.clearMarks() }
@@ -165,9 +257,13 @@ enum Dialog: Identifiable {
     case deleteConfirm(OperationDraft)
     case search(Side)
     case goToPath(Side)
+    case batchRename([FileItem])
+    case info(FileItem)
 
     var id: String {
         switch self {
+        case .batchRename: "batchRename"
+        case .info: "info"
         case .search: "search"
         case .goToPath: "goToPath"
         case .confirm: "confirm"
@@ -184,6 +280,10 @@ final class Workspace {
     let right: PanelModel
     let queue = OperationQueueStore()
     let favorites = FavoritesStore()
+    /// 파일 작업 실행 취소. 목록이 포커스를 가지면 편집 메뉴의 실행 취소·실행 복귀가 이것을 쓴다.
+    let undoManager = UndoManager()
+    /// 연결된 볼륨(외장 디스크·NAS). 연결·해제 알림 때 다시 읽는다.
+    private(set) var volumes: [URL] = []
     var dialog: Dialog?
     /// 이름·필터·시트에서 글자를 입력하는 중. 이때는 ⌘⌫ 같은 파일 명령 메뉴를 꺼서 글자 편집 키로 쓰게 한다.
     var isEditingText = false
@@ -198,6 +298,8 @@ final class Workspace {
     /// 메뉴에서 온 명령을 활성 패널에 넘기는 통로. 패널 화면이 등록한다.
     @ObservationIgnored var handlers: [Side: (Command) -> Bool] = [:]
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var volumeObservers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var askedNotificationPermission = false
     var activeSide: Side = .left
     private(set) var notice: String?
     private var noticeToken = 0
@@ -206,7 +308,15 @@ final class Workspace {
         // 시작 폴더는 실행 인자(-leftFolder 경로 -rightFolder 경로)나 지난번 폴더. 기본은 홈.
         left = PanelModel(defaultsKey: "leftFolder")
         right = PanelModel(defaultsKey: "rightFolder")
-        queue.onFinish = { [weak self] _, report in self?.operationFinished(report) }
+        queue.onFinish = { [weak self] request, report in self?.operationFinished(request, report) }
+        undoManager.levelsOfUndo = 50
+        reloadVolumes()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            volumeObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reloadVolumes() }
+            })
+        }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -284,8 +394,17 @@ final class Workspace {
     /// 패널의 대상(표시 항목 또는 커서)으로 작업을 요청한다. 복사·이동의 목적지는 반대편 패널이다.
     func request(_ kind: OperationKind, from side: Side) {
         let panel = panel(side)
-        let items = panel.state.targets
-        let destination = (kind == .copy || kind == .move) ? self.panel(side.other).state.folder : nil
+        var items = panel.state.targets
+        if kind == .extract {
+            items = items.filter { Archive.canExtract($0.url) }
+            guard !items.isEmpty else {
+                NSSound.beep()
+                show("풀 수 있는 압축 파일(zip, tar, gz 등)을 고르세요.")
+                return
+            }
+        }
+        let usesOtherPanel = [.copy, .move, .compress, .extract].contains(kind)
+        let destination = usesOtherPanel ? self.panel(side.other).state.folder : nil
         let draft = OperationDraft(
             kind: kind, items: items, destination: destination,
             hiddenCount: panel.state.marked.isEmpty ? 0 : panel.state.hiddenMarkedCount, sourceSide: side)
@@ -299,7 +418,7 @@ final class Workspace {
             return
         }
         switch kind {
-        case .trash: enqueue(draft)
+        case .trash, .compress, .extract: enqueue(draft)
         case .deletePermanently: dialog = .deleteConfirm(draft)
         case .copy, .move: dialog = .confirm(draft)
         }
@@ -332,13 +451,109 @@ final class Workspace {
         if let side = draft.sourceSide { panel(side).clearMarks() }
     }
 
-    private func operationFinished(_ report: OperationReport) {
+    private func operationFinished(_ request: OperationRequest, _ report: OperationReport) {
         left.refresh()
         right.refresh()
+        if let undo = ReversibleChange.undoing(request.kind, report: report) { record(undo) }
+        if !NSApp.isActive { notify(title: queue.entries.first { $0.id == request.id }?.title ?? request.kind.verb, report) }
         if let reason = report.stopReason {
             show(reason.message)
         } else if report.failedCount > 0 {
             show("일부 항목을 처리하지 못했습니다: \(report.summary). 툴바의 작업 목록에서 확인하세요.")
+        }
+    }
+
+    // MARK: 실행 취소
+
+    /// 이미 한 변경을 되돌릴 수 있게 등록한다. 실행 취소 중에 등록하면 실행 복귀가 된다.
+    func record(_ undo: ReversibleChange) {
+        guard !undo.isEmpty else { return }
+        undoManager.registerUndo(withTarget: self) { workspace in
+            MainActor.assumeIsolated { workspace.apply(undo) }
+        }
+        undoManager.setActionName(undo.name)
+    }
+
+    /// 변경을 실행하고 되돌리는 변경을 등록한다(실행 취소·실행 복귀·일괄 이름 변경).
+    func apply(_ change: ReversibleChange) {
+        let (inverse, failures) = change.apply()
+        record(inverse)
+        left.refresh()
+        right.refresh()
+        if !failures.isEmpty {
+            NSSound.beep()
+            show(failures.count == 1 ? failures[0] : "\(failures.count)개 항목을 처리하지 못했습니다: \(failures[0])")
+        }
+    }
+
+    // MARK: 비교·볼륨·터미널
+
+    /// 두 패널에서 한쪽에만 있거나 더 새로운 항목을 표시한다.
+    func compareFolders() {
+        let marks = FolderCompare.differences(left.state.visible, right.state.visible)
+        left.setMarks(marks.left)
+        right.setMarks(marks.right)
+        show(marks.left.isEmpty && marks.right.isEmpty
+            ? "두 폴더의 항목이 같습니다(같은 이름 폴더의 내용은 비교하지 않습니다)."
+            : "다른 항목을 표시했습니다: 왼쪽 \(marks.left.count)개 · 오른쪽 \(marks.right.count)개")
+    }
+
+    private func reloadVolumes() {
+        volumes = FileManager.default.mountedVolumeURLs(
+            includingResourceValuesForKeys: [.volumeLocalizedNameKey], options: [.skipHiddenVolumes]) ?? []
+    }
+
+    /// 패널 폴더가 있는 볼륨을 꺼낸다. 그 볼륨을 보던 패널은 홈으로 옮긴다.
+    func eject(from side: Side) {
+        let folder = panel(side).state.folder
+        let values = try? folder.resourceValues(forKeys: [.volumeURLKey, .volumeIsRootFileSystemKey, .volumeLocalizedNameKey])
+        guard let volume = values?.volume, values?.volumeIsRootFileSystem != true else {
+            NSSound.beep()
+            show("시동 디스크는 꺼낼 수 없습니다.")
+            return
+        }
+        let name = values?.volumeLocalizedName ?? volume.lastPathComponent
+        for model in [left, right] where model.state.folder.path.hasPrefix(volume.path) {
+            model.navigate(.open, to: FileManager.default.homeDirectoryForCurrentUser)
+        }
+        show("‘\(name)’을(를) 꺼내는 중…")
+        Task {
+            let error = await Task.detached { () -> String? in
+                do {
+                    try NSWorkspace.shared.unmountAndEjectDevice(at: volume)
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            if let error {
+                NSSound.beep()
+                show("‘\(name)’을(를) 꺼내지 못했습니다. 사용 중인 앱이 있는지 확인하세요. \(error)")
+            } else {
+                show("‘\(name)’을(를) 꺼냈습니다.")
+            }
+        }
+    }
+
+    func openTerminal(at folder: URL) {
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+        NSWorkspace.shared.open([folder], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    // MARK: 완료 알림
+
+    /// 다른 앱을 쓰는 동안 작업이 끝나면 알림 센터로 알린다. 처음 한 번 권한을 묻는다.
+    private func notify(title: String, _ report: OperationReport) {
+        let center = UNUserNotificationCenter.current()
+        let content = UNMutableNotificationContent()
+        content.title = report.stopReason == nil && report.failedCount == 0 ? "작업을 마쳤습니다" : "작업에 문제가 있었습니다"
+        content.body = "\(title) · \(report.summary)"
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let ask = !askedNotificationPermission
+        askedNotificationPermission = true
+        Task {
+            if ask, (try? await center.requestAuthorization(options: [.alert, .sound])) != true { return }
+            try? await center.add(request)
         }
     }
 

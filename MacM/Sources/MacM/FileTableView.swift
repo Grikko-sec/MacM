@@ -8,6 +8,16 @@ final class FileTableView: NSTableView {
     var onCopy: (() -> Bool)?
     var onPaste: (() -> Void)?
     var onSelectAll: (() -> Void)?
+    /// 파일 작업의 실행 취소 기록. 편집 메뉴의 실행 취소(⌘Z)·실행 복귀(⇧⌘Z)가 이것을 쓴다.
+    var onUndo: UndoManager?
+
+    @objc func undo(_ sender: Any?) {
+        if onUndo?.canUndo == true { onUndo?.undo() } else { NSSound.beep() }
+    }
+
+    @objc func redo(_ sender: Any?) {
+        if onUndo?.canRedo == true { onUndo?.redo() } else { NSSound.beep() }
+    }
 
     // 편집 메뉴의 표준 명령(⌘C·⌘V·⌘A). 글자 칸에 포커스가 있으면 그 칸이 먼저 받으므로 글자 복사와 겹치지 않는다.
     @objc func copy(_ sender: Any?) {
@@ -24,6 +34,13 @@ final class FileTableView: NSTableView {
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(paste(_:)) { return !Workspace.pasteboardFiles.isEmpty }
+        if item.action == #selector(undo(_:)) || item.action == #selector(redo(_:)) {
+            let isUndo = item.action == #selector(undo(_:))
+            if let menuItem = item as? NSMenuItem, let manager = onUndo {
+                menuItem.title = isUndo ? manager.undoMenuItemTitle : manager.redoMenuItemTitle
+            }
+            return isUndo ? onUndo?.canUndo == true : onUndo?.canRedo == true
+        }
         if item.action == #selector(copy(_:)) || item.action == #selector(selectAll(_:)) { return true }
         return super.validateUserInterfaceItem(item)
     }

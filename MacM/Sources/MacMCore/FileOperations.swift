@@ -1,7 +1,7 @@
 import Foundation
 
 public enum OperationKind: String, Sendable {
-    case copy, move, trash, deletePermanently
+    case copy, move, trash, deletePermanently, compress, extract
 
     public var verb: String {
         switch self {
@@ -9,6 +9,8 @@ public enum OperationKind: String, Sendable {
         case .move: "이동"
         case .trash: "휴지통으로 이동"
         case .deletePermanently: "영구 삭제"
+        case .compress: "압축"
+        case .extract: "압축 풀기"
         }
     }
 }
@@ -64,6 +66,7 @@ public enum OperationCheck {
     /// 실행을 막아야 하는 문제. 문제가 없으면 nil.
     public static func problem(kind: OperationKind, sources: [URL], destination: URL?) -> OperationProblem? {
         guard !sources.isEmpty else { return .noTargets }
+        if kind == .compress || kind == .extract { return destination == nil ? .noDestination : nil }
         guard kind == .copy || kind == .move else { return nil }
         guard let destination else { return .noDestination }
         let destinationPath = destination.resolvingSymlinksInPath().path
@@ -173,6 +176,15 @@ public enum FileActions {
         if FileSystem.exists(target) { throw FileActionError("‘\(newName)’ 이름이 이미 있습니다.") }
         try fm.moveItem(at: url, to: target)
         return target
+    }
+
+    /// 옮긴다. 같은 폴더 안이면 이름 변경 규칙(대소문자만 변경 포함)을 따른다.
+    public static func move(_ url: URL, to target: URL) throws {
+        if url.deletingLastPathComponent().path == target.deletingLastPathComponent().path {
+            try rename(url, to: target.lastPathComponent)
+        } else {
+            try FileManager.default.moveItem(at: url, to: target)
+        }
     }
 
     @discardableResult

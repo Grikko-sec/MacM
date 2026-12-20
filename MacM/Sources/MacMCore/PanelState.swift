@@ -27,6 +27,8 @@ public struct PanelState: Sendable {
     public private(set) var backStack: [URL] = []
     public private(set) var forwardStack: [URL] = []
     public private(set) var pending: Request?
+    /// 계산한 폴더 크기. 다른 폴더로 가면 지운다.
+    public private(set) var folderSizes: [FileItem.ID: Int64] = [:]
     private var cursorMemory: [String: FileItem.ID] = [:]
     private var requestCounter = 0
 
@@ -120,6 +122,7 @@ public struct PanelState: Sendable {
         folder = request.folder
         items = sorted
         marked = []  // 폴더를 바꾸면 표시를 초기화한다.
+        folderSizes = [:]
         filter = ""
         // 상위로 올라가면 방금 나온 폴더에, 그 밖에는 마지막으로 있던 항목에 커서를 둔다.
         cursor = request.select ?? (request.kind == .parent ? old.path : cursorMemory[request.folder.path])
@@ -155,6 +158,18 @@ public struct PanelState: Sendable {
     public mutating func clearMarks() {
         marked = []
     }
+
+    /// 표시를 통째로 바꾼다(두 폴더 비교). 목록에 없는 항목은 뺀다.
+    public mutating func setMarks(_ ids: Set<FileItem.ID>) {
+        marked = ids.intersection(items.map(\.id))
+    }
+
+    public mutating func setFolderSize(_ size: Int64, for id: FileItem.ID) {
+        folderSizes[id] = size
+    }
+
+    /// 파일 크기, 또는 계산해 둔 폴더 크기.
+    public func size(of item: FileItem) -> Int64? { item.size ?? folderSizes[item.id] }
 
     public mutating func setFilter(_ text: String) {
         filter = text

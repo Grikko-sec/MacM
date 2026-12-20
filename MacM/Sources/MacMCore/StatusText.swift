@@ -8,10 +8,11 @@ public enum StatusText {
             let total = state.items.filter { state.showHidden || !$0.isHidden }.count
             return state.filter.isEmpty ? "항목 \(total)개" : "항목 \(state.visible.count)/\(total)개"
         }
-        let files = marked.filter { $0.size != nil }
+        // 크기를 계산해 둔 폴더는 파일처럼 용량에 더한다.
+        let files = marked.filter { state.size(of: $0) != nil }
         let folders = marked.count - files.count
         let bytes = ByteCountFormatter.string(
-            fromByteCount: files.reduce(0) { $0 + ($1.size ?? 0) }, countStyle: .file)
+            fromByteCount: files.reduce(0) { $0 + (state.size(of: $1) ?? 0) }, countStyle: .file)
         let amount =
             if folders == 0 { bytes }
             else if files.isEmpty { "폴더 \(folders)개" }

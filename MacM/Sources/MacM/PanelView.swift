@@ -10,6 +10,8 @@ final class PanelView: NSView {
     private let side: Side
     private var panel: PanelModel { workspace.panel(side) }
 
+    private let tabControl = NSSegmentedControl()
+    private let newTabButton = NSButton()
     private let pathControl = NSPathControl()
     private let favoriteButton = NSButton()
     private let pathLabel = NSTextField(wrappingLabelWithString: "")
@@ -24,6 +26,8 @@ final class PanelView: NSView {
     private var shownItems: [FileItem] = []
     private var shownMarks: Set<FileItem.ID> = []
     private var shownCursor: FileItem.ID?
+    private var shownSizes: [FileItem.ID: Int64] = [:]
+    private var shownTabs: [String] = []
     private var shownFontSize: Double = 0
     private var wasActive: Bool?
     private var isSyncingSelection = false
@@ -61,6 +65,22 @@ final class PanelView: NSView {
     // MARK: 구성
 
     private func setUp() {
+        // 탭 막대: 패널마다 최대 5개. 탭을 우클릭하면 닫을 수 있다.
+        tabControl.trackingMode = .selectOne
+        tabControl.segmentDistribution = .fillEqually
+        tabControl.refusesFirstResponder = true
+        tabControl.target = self
+        tabControl.action = #selector(tabClicked)
+        tabControl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tabControl.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        newTabButton.bezelStyle = .accessoryBarAction
+        newTabButton.isBordered = false
+        newTabButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "새 탭")
+        newTabButton.refusesFirstResponder = true
+        newTabButton.target = self
+        newTabButton.action = #selector(newTabClicked)
+        newTabButton.toolTip = "새 탭 (⌥⌘T) · 최대 \(PanelModel.maxTabs)개"
+
         pathControl.pathStyle = .standard
         pathControl.refusesFirstResponder = true
         pathControl.target = self
@@ -126,9 +146,15 @@ final class PanelView: NSView {
         table.onCopy = { [weak self] in self.map { $0.workspace.copyToPasteboard(from: $0.side) } ?? false }
         table.onPaste = { [weak self] in self.map { $0.workspace.paste(into: $0.side, move: false) } }
         table.onSelectAll = { [weak self] in self?.panel.markAllVisible() }
+        table.onUndo = workspace.undoManager
         let menu = NSMenu()
         menu.delegate = self
         table.menu = menu
+        // 끌어서 놓기: Finder·다른 앱·반대편 패널과 주고받는다.
+        table.registerForDraggedTypes([.fileURL])
+        table.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
+        table.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        table.draggingDestinationFeedbackStyle = .regular
 
         scrollView.documentView = table
         scrollView.hasVerticalScroller = true
@@ -139,7 +165,12 @@ final class PanelView: NSView {
         pathRow.orientation = .horizontal
         pathRow.spacing = 4
 
-        let stack = NSStackView(views: [pathRow, searchField, scrollView, pathLabel])
+        let tabRow = NSStackView(views: [tabControl, newTabButton])
+        tabRow.orientation = .horizontal
+        tabRow.distribution = .fill
+        tabRow.spacing = 4
+
+        let stack = NSStackView(views: [tabRow, pathRow, searchField, scrollView, pathLabel])
         stack.orientation = .vertical
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -149,6 +180,8 @@ final class PanelView: NSView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            tabRow.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 10),
+            tabRow.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -10),
             pathRow.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 12),
             pathRow.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -10),
             pathLabel.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 14),
@@ -193,6 +226,8 @@ final class PanelView: NSView {
         markColumn.minWidth = size + 8
         markColumn.maxWidth = size + 8
         pathControl.font = .systemFont(ofSize: size - 2)
+        tabControl.font = .systemFont(ofSize: size - 3)
+        shownTabs = []
         pathLabel.font = .systemFont(ofSize: size - 2)
         searchField.font = .systemFont(ofSize: size - 1)
         shownItems = []  // 셀을 새 크기로 다시 만든다.
@@ -205,6 +240,7 @@ final class PanelView: NSView {
         let filterVisible = panel.isFilterVisible
         applyFontSize()
 
+        renderTabs()
         if pathControl.url?.path != state.folder.path { pathControl.url = state.folder }
         let fullPath = state.cursorItem?.url.path ?? state.folder.path
         if pathLabel.stringValue != fullPath { pathLabel.stringValue = fullPath }
@@ -225,9 +261,16 @@ final class PanelView: NSView {
         if renaming == nil, state.visible != shownItems {
             shownItems = state.visible
             shownMarks = state.marked
+            shownSizes = state.folderSizes
             isSyncingSelection = true
             table.reloadData()
             isSyncingSelection = false
+        } else if state.folderSizes != shownSizes {
+            shownSizes = state.folderSizes
+            shownMarks = state.marked
+            table.reloadData(
+                forRowIndexes: IndexSet(integersIn: 0..<shownItems.count),
+                columnIndexes: IndexSet([markColumn, sizeColumn].map { table.column(withIdentifier: $0.identifier) }))
         } else if state.marked != shownMarks {
             shownMarks = state.marked
             table.reloadData(
@@ -252,6 +295,39 @@ final class PanelView: NSView {
             wasActive = isActive
             if isActive, searchField.currentEditor() == nil { window?.makeFirstResponder(table) }
         }
+    }
+
+    private func renderTabs() {
+        let titles = panel.tabs.indices.map { FileManager.default.displayName(atPath: panel.tabFolder($0).path) }
+        if titles != shownTabs {
+            shownTabs = titles
+            tabControl.segmentCount = titles.count
+            for (index, title) in titles.enumerated() {
+                tabControl.setLabel(title, forSegment: index)
+                tabControl.setToolTip(panel.tabFolder(index).path, forSegment: index)
+                let menu = NSMenu()
+                let close = NSMenuItem(title: "탭 닫기", action: #selector(closeTabFromMenu(_:)), keyEquivalent: "")
+                close.tag = index
+                close.target = self
+                menu.addItem(close)
+                tabControl.setMenu(menu, forSegment: index)
+            }
+        }
+        if tabControl.selectedSegment != panel.selectedTab { tabControl.selectedSegment = panel.selectedTab }
+        newTabButton.isEnabled = panel.tabs.count < PanelModel.maxTabs
+    }
+
+    @objc private func tabClicked() {
+        activate()
+        if tabControl.selectedSegment != panel.selectedTab { panel.select(tab: tabControl.selectedSegment) }
+        window?.makeFirstResponder(table)
+    }
+
+    @objc private func newTabClicked() { _ = handle(.newTab) }
+
+    @objc private func closeTabFromMenu(_ sender: NSMenuItem) {
+        activate()
+        if !panel.closeTab(sender.tag) { NSSound.beep() }
     }
 
     private func syncSelection(to cursor: FileItem.ID?) {
@@ -305,6 +381,31 @@ final class PanelView: NSView {
         case .revealInFinder:
             let urls = panel.state.targets.map(\.url)
             NSWorkspace.shared.activateFileViewerSelecting(urls.isEmpty ? [panel.state.folder] : urls)
+        case .calculateSizes:
+            var folders = panel.state.targets.filter(\.isFolder)
+            if panel.state.marked.isEmpty { folders = panel.state.visible.filter(\.isFolder) }
+            guard !folders.isEmpty else { return false }
+            panel.calculateSizes(folders)
+            workspace.show("폴더 \(folders.count)개의 크기를 계산합니다.")
+        case .compare: workspace.compareFolders()
+        case .batchRename:
+            let items = panel.state.targets
+            guard !items.isEmpty else { return false }
+            workspace.dialog = .batchRename(items)
+        case .compress: workspace.request(.compress, from: side)
+        case .extract: workspace.request(.extract, from: side)
+        case .info:
+            workspace.dialog = .info(panel.state.cursorItem ?? DirectoryReader.item(for: panel.state.folder))
+        case .openTerminal: workspace.openTerminal(at: panel.state.folder)
+        case .eject: workspace.eject(from: side)
+        case .newTab:
+            if !panel.newTab() {
+                NSSound.beep()
+                workspace.show("탭은 패널마다 최대 \(PanelModel.maxTabs)개까지 열 수 있습니다.")
+            }
+        case .closeTab: return panel.closeTab()
+        case .nextTab: return panel.cycleTab(by: 1)
+        case .previousTab: return panel.cycleTab(by: -1)
         case .addFavorite:
             let added = workspace.favorites.toggle(panel.state.folder)
             workspace.show(added ? "‘\(panel.displayName)’을(를) 즐겨찾기에 추가했습니다." : "‘\(panel.displayName)’을(를) 즐겨찾기에서 뺐습니다.")
@@ -373,6 +474,7 @@ final class PanelView: NSView {
         if commit, newName != item.url.lastPathComponent {
             do {
                 let renamed = try FileActions.rename(item.url, to: newName)
+                workspace.record(ReversibleChange(name: "이름 변경", moves: [.init(from: renamed, to: item.url)]))
                 panel.refresh(select: renamed.path)
             } catch {
                 NSSound.beep()
@@ -385,6 +487,7 @@ final class PanelView: NSView {
     private func createFolder() {
         do {
             let folder = try FileActions.createFolder(in: panel.state.folder)
+            workspace.record(ReversibleChange(name: "새로운 폴더", trash: [folder]))
             pendingRenameID = folder.path
             panel.refresh(select: folder.path)
         } catch {
@@ -416,6 +519,19 @@ final class PanelView: NSView {
             item.image?.size = NSSize(width: 16, height: 16)
             item.toolTip = folder.path
             menu.addItem(item)
+        }
+        if !workspace.volumes.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(.sectionHeader(title: "볼륨"))
+            for volume in workspace.volumes {
+                let name = (try? volume.resourceValues(forKeys: [.volumeLocalizedNameKey]))?.volumeLocalizedName ?? volume.lastPathComponent
+                let item = NSMenuItem(title: name, action: #selector(openFavorite(_:)), keyEquivalent: "")
+                item.representedObject = volume
+                item.target = self
+                item.image = NSWorkspace.shared.icon(forFile: volume.path)
+                item.image?.size = NSSize(width: 16, height: 16)
+                menu.addItem(item)
+            }
         }
         menu.addItem(.separator())
         let isFavorite = workspace.favorites.contains(panel.state.folder)
@@ -536,15 +652,15 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
             return cell
         case nameColumn.identifier:
             let cell = makeCell("name", text: true, image: size + 3)
-            cell.textField?.stringValue = item.name
             cell.textField?.font = .systemFont(ofSize: size)
+            cell.textField?.attributedStringValue = Tags.title(item.name, tags: item.tags, size: size)
             cell.textField?.lineBreakMode = .byTruncatingMiddle  // 확장자가 남도록 가운데를 줄인다
             cell.imageView?.image = IconCache.icon(for: item)
             cell.toolTip = item.url.path
             return cell
         case sizeColumn.identifier:
             let cell = makeCell("size", text: true, image: nil)
-            cell.textField?.stringValue = item.size.map {
+            cell.textField?.stringValue = panel.state.size(of: item).map {
                 ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
             } ?? "--"
             cell.textField?.alignment = .right
@@ -560,6 +676,72 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
         default:
             return nil
         }
+    }
+
+    // MARK: 끌어서 놓기
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        row < shownItems.count ? shownItems[row].url as NSURL : nil
+    }
+
+    /// 표시된 항목을 끌면 표시 항목 전체를 넘긴다.
+    func tableView(
+        _ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint,
+        forRowIndexes rowIndexes: IndexSet
+    ) {
+        guard let row = rowIndexes.first, row < shownItems.count, shownMarks.contains(shownItems[row].id) else { return }
+        session.draggingPasteboard.clearContents()
+        session.draggingPasteboard.writeObjects(panel.state.targets.map { $0.url as NSURL })
+        session.draggingFormation = .stack
+    }
+
+    func tableView(
+        _ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+        proposedDropOperation dropOperation: NSTableView.DropOperation
+    ) -> NSDragOperation {
+        let urls = Self.draggedURLs(info)
+        guard !urls.isEmpty else { return [] }
+        let target = dropTarget(row: row, operation: dropOperation, urls: urls)
+        if target == panel.state.folder { tableView.setDropRow(-1, dropOperation: .on) }
+        if OperationCheck.problem(kind: .copy, sources: urls, destination: target) != nil { return [] }
+        return Self.dropKind(info, urls: urls, target: target) == .move ? .move : .copy
+    }
+
+    func tableView(
+        _ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
+        dropOperation: NSTableView.DropOperation
+    ) -> Bool {
+        let urls = Self.draggedURLs(info)
+        guard !urls.isEmpty else { return false }
+        let target = dropTarget(row: row, operation: dropOperation, urls: urls)
+        let sourceFolder = urls[0].deletingLastPathComponent().path
+        let sourceSide = [side, side.other].first { workspace.panel($0).state.folder.path == sourceFolder }
+        activate()
+        workspace.confirm(OperationDraft(
+            kind: Self.dropKind(info, urls: urls, target: target), items: urls.map(DirectoryReader.item(for:)),
+            destination: target, hiddenCount: 0, sourceSide: sourceSide))
+        return true
+    }
+
+    /// 폴더 행 위에 놓으면 그 폴더, 그 밖에는 패널의 현재 폴더.
+    private func dropTarget(row: Int, operation: NSTableView.DropOperation, urls: [URL]) -> URL {
+        if operation == .on, row >= 0, row < shownItems.count, shownItems[row].isFolder,
+            !urls.contains(where: { $0.path == shownItems[row].url.path })
+        {
+            return shownItems[row].url
+        }
+        return panel.state.folder
+    }
+
+    /// Finder와 같은 규칙: 같은 볼륨이면 이동, 다른 볼륨이면 복사. ⌥는 복사, ⌘는 (같은 볼륨이면) 이동.
+    private static func dropKind(_ info: any NSDraggingInfo, urls: [URL], target: URL) -> OperationKind {
+        let mask = info.draggingSourceOperationMask
+        if mask == .copy { return .copy }
+        return OperationCheck.sameVolume(urls[0].deletingLastPathComponent(), target) ? .move : .copy
+    }
+
+    private static func draggedURLs(_ info: any NSDraggingInfo) -> [URL] {
+        (info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -648,12 +830,18 @@ extension PanelView: NSMenuDelegate {
             add("이름 변경", .rename)
             add("반대편에 복사…", .copy)
             add("반대편으로 이동…", .move)
+            add("반대편에 압축", .compress)
+            if panel.state.targets.contains(where: { Archive.canExtract($0.url) }) { add("반대편에 압축 풀기", .extract) }
+            add("일괄 이름 변경…", .batchRename)
             let copy = NSMenuItem(title: "클립보드에 복사", action: #selector(contextCopy), keyEquivalent: "")
             copy.target = self
             menu.addItem(copy)
             menu.addItem(.separator())
             add("휴지통으로 이동", .trash)
             add("영구 삭제…", .deletePermanently)
+            menu.addItem(.separator())
+            add("정보 보기", .info)
+            menu.addItem(tagMenu())
         } else {
             add("새로운 폴더", .newFolder)
             let paste = NSMenuItem(title: "붙여넣기", action: #selector(contextPaste), keyEquivalent: "")
@@ -663,7 +851,41 @@ extension PanelView: NSMenuDelegate {
             menu.addItem(paste)
             add("Finder에서 보기", .revealInFinder)
             add("경로 복사", .copyPath)
+            menu.addItem(.separator())
+            add("터미널에서 열기", .openTerminal)
+            add("폴더 크기 계산", .calculateSizes)
+            add("두 폴더 비교", .compare)
+            add("새 탭", .newTab)
         }
+    }
+
+    /// Finder 색상 태그를 켜고 끈다. 대상이 모두 가진 태그에는 체크가 붙는다.
+    private func tagMenu() -> NSMenuItem {
+        let targets = panel.state.targets
+        let root = NSMenuItem(title: "태그", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        for (tag, color) in Tags.labels {
+            let item = NSMenuItem(title: tag.name, action: #selector(toggleTag(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = tag.color
+            item.representedObject = tag.name
+            item.image = Tags.dot(color, size: 12)
+            item.state = !targets.isEmpty && targets.allSatisfy { $0.tags.contains { $0.color == tag.color } } ? .on : .off
+            submenu.addItem(item)
+        }
+        root.submenu = submenu
+        return root
+    }
+
+    @objc private func toggleTag(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        do {
+            try FileTags.toggle(FileTag(name: name, color: sender.tag), on: panel.state.targets.map { ($0.url, $0.tags) })
+        } catch {
+            NSSound.beep()
+            workspace.show("태그를 바꾸지 못했습니다. \(error.localizedDescription)")
+        }
+        panel.refresh()
     }
 }
 
@@ -796,6 +1018,52 @@ struct FolderPeekView: View {
             case .failure(let failure):
                 error = failure.localizedDescription
             }
+        }
+    }
+}
+
+// MARK: - 태그
+
+/// Finder의 색상 태그(빨간색·주황색 …). 색 번호(1~7)와 이름은 시스템 설정을 따른다.
+@MainActor
+enum Tags {
+    /// (태그, 색) 일곱 가지. 번호 0(색 없음)은 뺀다.
+    static var labels: [(FileTag, NSColor)] {
+        let workspace = NSWorkspace.shared
+        return zip(workspace.fileLabels, workspace.fileLabelColors).enumerated().dropFirst().map {
+            (FileTag(name: $1.0, color: $0), $1.1)
+        }
+    }
+
+    static func color(_ number: Int) -> NSColor? {
+        let colors = NSWorkspace.shared.fileLabelColors
+        return number > 0 && number < colors.count ? colors[number] : nil
+    }
+
+    /// 이름 뒤에 색상 태그 점을 붙인다. 가운데를 줄여 점이 잘리지 않게 한다.
+    static func title(_ name: String, tags: [FileTag], size: CGFloat) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingMiddle
+        let text = NSMutableAttributedString(string: name, attributes: [
+            .font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph,
+        ])
+        let colors = tags.compactMap { color($0.color) }
+        if !colors.isEmpty {
+            text.append(NSAttributedString(string: " "))
+            for color in colors {
+                text.append(NSAttributedString(string: "●", attributes: [
+                    .font: NSFont.systemFont(ofSize: size * 0.7), .foregroundColor: color, .paragraphStyle: paragraph,
+                ]))
+            }
+        }
+        return text
+    }
+
+    static func dot(_ color: NSColor, size: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
         }
     }
 }

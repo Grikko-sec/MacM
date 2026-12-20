@@ -22,6 +22,10 @@ struct DialogView: View {
             SearchSheet(workspace: workspace, side: side)
         case .goToPath(let side):
             GoToPathSheet(workspace: workspace, side: side)
+        case .batchRename(let items):
+            BatchRenameSheet(workspace: workspace, items: items)
+        case .info(let item):
+            InfoSheet(item: item) { workspace.dialog = nil }
         }
     }
 
@@ -476,5 +480,138 @@ struct GoToPathSheet: View {
         } else {
             error = "‘\(url.path)’을(를) 찾을 수 없습니다."
         }
+    }
+}
+
+// MARK: - 일괄 이름 변경
+
+struct BatchRenameSheet: View {
+    let workspace: Workspace
+    let items: [FileItem]
+    @State private var rule = BatchRenameRule()
+
+    private var plan: [BatchRenameRule.Entry] {
+        let folder = items.first?.url.deletingLastPathComponent()
+        let existing = folder.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) } ?? []
+        return rule.plan(items, existing: Set(existing))
+    }
+
+    var body: some View {
+        let plan = plan
+        let problems = plan.filter { $0.problem != nil }.count
+        let changes = plan.filter(\.changes).count
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(items.count)개 항목 이름 바꾸기").font(.headline)
+            Form {
+                TextField("찾을 글자:", text: $rule.find)
+                TextField("바꿀 글자:", text: $rule.replacement)
+                Toggle("번호 붙이기", isOn: $rule.numbering)
+                if rule.numbering {
+                    TextField("기본 이름:", text: $rule.baseName, prompt: Text("비우면 원래 이름 뒤에 번호"))
+                    Stepper("시작 번호: \(rule.start)", value: $rule.start, in: 0...99_999)
+                    Stepper("자릿수: \(rule.digits)", value: $rule.digits, in: 1...6)
+                }
+            }
+            Text("확장자는 그대로 둡니다. 번호는 목록 순서대로 붙습니다.").font(.callout).foregroundStyle(.secondary)
+            List(plan, id: \.item.id) { entry in
+                HStack {
+                    Text(entry.item.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                    Text(entry.newName).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(entry.problem != nil ? .red : (entry.changes ? .primary : .secondary))
+                    Spacer()
+                    if let problem = entry.problem {
+                        Text(problem).font(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            .frame(height: 220)
+            HStack {
+                Text(problems > 0 ? "문제 \(problems)개를 고쳐야 바꿀 수 있습니다." : "\(changes)개 이름이 바뀝니다.")
+                    .font(.callout).foregroundStyle(problems > 0 ? .red : .secondary)
+                Spacer()
+                Button("취소") { workspace.dialog = nil }.keyboardShortcut(.cancelAction)
+                Button("이름 바꾸기") {
+                    workspace.dialog = nil
+                    workspace.apply(BatchRenameRule.change(for: plan))
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(problems > 0 || changes == 0)
+            }
+        }
+        .padding(20)
+        .frame(width: 600)
+    }
+}
+
+// MARK: - 정보 보기
+
+struct InfoSheet: View {
+    let item: FileItem
+    let onClose: () -> Void
+    @State private var folderSize: Int64?
+
+    var body: some View {
+        let values = try? item.url.resourceValues(forKeys: [.creationDateKey, .localizedTypeDescriptionKey])
+        let attributes = try? FileManager.default.attributesOfItem(atPath: item.url.path)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                    .resizable().frame(width: 48, height: 48)
+                VStack(alignment: .leading) {
+                    Text(item.name).font(.headline).textSelection(.enabled)
+                    Text(values?.localizedTypeDescription ?? "").foregroundStyle(.secondary)
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                row("크기", sizeText)
+                row("만든 날짜", values?.creationDate.map(Self.date) ?? "--")
+                row("수정일", item.modified.map(Self.date) ?? "--")
+                row("위치", item.url.deletingLastPathComponent().path)
+                row("권한", Self.permissions(attributes?[.posixPermissions] as? Int, folder: item.isFolder))
+                row("소유자", attributes?[.ownerAccountName] as? String ?? "--")
+                if !item.tags.isEmpty { row("태그", item.tags.map(\.name).joined(separator: ", ")) }
+                if item.isSymlink, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: item.url.path) {
+                    row("원본", target)
+                }
+            }
+            HStack {
+                Button("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                Spacer()
+                Button("닫기", action: onClose).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .task {
+            guard item.isFolder || item.isPackage else { return }
+            let url = item.url
+            folderSize = await Task.detached { FolderSize.measure(url, cancel: CancellationFlag()) }.value
+        }
+    }
+
+    private var sizeText: String {
+        if let size = item.size ?? folderSize {
+            return "\(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) (\(size.formatted())바이트)"
+        }
+        return item.isFolder || item.isPackage ? "계산 중…" : "--"
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+            Text(value).textSelection(.enabled).lineLimit(3).truncationMode(.middle)
+        }
+    }
+
+    private static func date(_ date: Date) -> String { date.formatted(date: .long, time: .shortened) }
+
+    /// 예: ‘rwxr-xr-x (755)’
+    private static func permissions(_ mode: Int?, folder: Bool) -> String {
+        guard let mode else { return "--" }
+        let flags = (0..<9).map { bit -> Character in
+            mode & (1 << (8 - bit)) == 0 ? "-" : Array("rwx")[bit % 3]
+        }
+        return "\(folder ? "d" : "-")\(String(flags)) (\(String(mode & 0o777, radix: 8)))"
     }
 }

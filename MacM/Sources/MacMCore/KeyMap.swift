@@ -9,6 +9,8 @@ public enum Command: String, Sendable {
     case copy, move, rename, newFolder, trash, deletePermanently
     case refresh, filter, recursiveSearch, goToPath, toggleHidden, escape
     case copyPath, pasteMove, revealInFinder, addFavorite
+    case calculateSizes, compare, batchRename, compress, extract, info, openTerminal, eject
+    case newTab, closeTab, nextTab, previousTab
 }
 
 public struct KeyModifiers: OptionSet, Hashable, Sendable {
@@ -22,7 +24,12 @@ public struct KeyModifiers: OptionSet, Hashable, Sendable {
 
 /// 물리 키 위치(QWERTY 기준, macOS 가상 키 코드). 한글 입력 상태와 관계없이 같은 키로 인식한다.
 public enum KeyCode {
+    public static let s: UInt16 = 1
     public static let f: UInt16 = 3
+    public static let w: UInt16 = 13
+    public static let e: UInt16 = 14
+    public static let i: UInt16 = 34
+    public static let k: UInt16 = 40
     public static let g: UInt16 = 5
     public static let y: UInt16 = 16
     public static let c: UInt16 = 8
@@ -74,6 +81,16 @@ public enum KeyMap {
         Chord(KeyCode.v, [.command, .option]): .pasteMove,
         Chord(KeyCode.y, .command): .preview,
         Chord(KeyCode.t, [.command, .control]): .addFavorite,
+        Chord(KeyCode.s, [.command, .option]): .calculateSizes,
+        Chord(KeyCode.k, .command): .compare,
+        Chord(KeyCode.r, [.command, .shift]): .batchRename,
+        Chord(KeyCode.i, .command): .info,
+        Chord(KeyCode.t, [.command, .shift]): .openTerminal,
+        Chord(KeyCode.e, .command): .eject,
+        Chord(KeyCode.t, [.command, .option]): .newTab,
+        Chord(KeyCode.w, .command): .closeTab,
+        Chord(KeyCode.tab, .control): .nextTab,
+        Chord(KeyCode.tab, [.control, .shift]): .previousTab,
     ]
 
     private static let mac: [Chord: Command] = [

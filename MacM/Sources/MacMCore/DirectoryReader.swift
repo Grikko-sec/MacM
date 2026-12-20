@@ -32,7 +32,8 @@ public enum DirectoryReader {
             isHidden: values?.isHidden ?? url.lastPathComponent.hasPrefix("."),
             isSymlink: isLink,
             size: isDirectory ? nil : values?.fileSize.map(Int64.init),
-            modified: values?.contentModificationDate
+            modified: values?.contentModificationDate,
+            tags: FileTags.read(url)
         )
     }
 }

@@ -79,6 +79,7 @@ public enum OperationExecutor {
         cancel: CancellationFlag,
         progress: @escaping @Sendable (OperationProgress) -> Void
     ) -> OperationReport {
+        if request.kind == .compress { return Archive.compress(request, cancel: cancel, progress: progress) }
         var state = OperationProgress(totalItems: request.sources.count)
         if request.kind == .copy {
             state.totalBytes = request.sources.reduce(0) { $0 + byteSize(of: $1) }
@@ -107,7 +108,7 @@ public enum OperationExecutor {
                         update.completedBytes = bytesBefore + copied
                         progress(update)
                     }
-                } catch is CopyCancelled {
+                } catch is Cancelled {
                     stopReason = .cancelled
                     results.append(ItemResult(source: source, outcome: .notStarted))
                     continue
@@ -149,6 +150,11 @@ public enum OperationExecutor {
         case .deletePermanently:
             try fm.removeItem(at: source)
             return .done(nil)
+        case .compress:
+            return .skipped  // run()에서 한 번에 처리한다.
+        case .extract:
+            guard let destination = request.destination else { throw FileActionError("목적지가 없습니다.") }
+            return .done(try Archive.extract(source, into: destination, cancel: cancel))
         case .copy, .move:
             guard let destination = request.destination else { throw FileActionError("목적지가 없습니다.") }
             var target = destination.appending(path: source.lastPathComponent)
@@ -191,7 +197,7 @@ public enum OperationExecutor {
 
     // MARK: copyfile(3)
 
-    private struct CopyCancelled: Error {}
+    struct Cancelled: Error {}
 
     private final class CopyContext {
         let cancel: CancellationFlag
@@ -256,7 +262,7 @@ public enum OperationExecutor {
                 copyfile(src, dst, state, copyFlags)
             }
         }
-        if context.cancelled || cancel.isCancelled { throw CopyCancelled() }
+        if context.cancelled || cancel.isCancelled { throw Cancelled() }
         if result != 0 {
             let code = errno
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(code == 0 ? EIO : code))

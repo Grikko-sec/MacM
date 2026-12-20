@@ -14,17 +14,26 @@ struct AppCommands: Commands {
             Button("새로운 폴더") { run(.newFolder) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(off)
+            Button("새 탭") { run(.newTab) }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(off || workspace.active.tabs.count >= PanelModel.maxTabs)
+            Button("탭 닫기 (⌘W)") { run(.closeTab) }.disabled(off || workspace.active.tabs.count < 2)
         }
         CommandGroup(after: .newItem) {
             Divider()
             Button("열기") { run(.enter) }.keyboardShortcut(.downArrow, modifiers: .command).disabled(off)
             Button("이름 변경") { run(.rename) }.disabled(off)
             Button("미리보기") { run(.preview) }.keyboardShortcut("y").disabled(off)
+            Button("정보 보기") { run(.info) }.keyboardShortcut("i").disabled(off)
             Button("Finder에서 보기") { run(.revealInFinder) }.disabled(off)
+            Button("터미널에서 열기") { run(.openTerminal) }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(off)
             Button("경로 복사") { run(.copyPath) }.keyboardShortcut("c", modifiers: [.command, .option]).disabled(off)
             Divider()
             Button("반대편에 복사…") { run(.copy) }.keyboardShortcut("c", modifiers: [.command, .shift]).disabled(off)
             Button("반대편으로 이동…") { run(.move) }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(off)
+            Button("반대편에 압축") { run(.compress) }.disabled(off)
+            Button("반대편에 압축 풀기") { run(.extract) }.disabled(off)
+            Button("일괄 이름 변경…") { run(.batchRename) }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(off)
             Divider()
             Button("휴지통으로 이동") { run(.trash) }.keyboardShortcut(.delete, modifiers: .command).disabled(off)
             Button("영구 삭제…") { run(.deletePermanently) }
@@ -61,6 +70,11 @@ struct AppCommands: Commands {
             Button("기본 글자 크기") { workspace.fontSize = Workspace.defaultFontSize }.keyboardShortcut("0")
             Divider()
             Button("새로 고침") { run(.refresh) }.keyboardShortcut("r").disabled(off)
+            Button("폴더 크기 계산") { run(.calculateSizes) }.keyboardShortcut("s", modifiers: [.command, .option]).disabled(off)
+            Button("두 폴더 비교") { run(.compare) }.keyboardShortcut("k").disabled(off)
+            Divider()
+            Button("다음 탭") { run(.nextTab) }.keyboardShortcut(.tab, modifiers: .control).disabled(off)
+            Button("이전 탭") { run(.previousTab) }.keyboardShortcut(.tab, modifiers: [.control, .shift]).disabled(off)
             Divider()
         }
         CommandMenu("이동") {
@@ -75,6 +89,16 @@ struct AppCommands: Commands {
             place("문서", folder(.documentDirectory), "o")
             place("다운로드", folder(.downloadsDirectory), "l", [.command, .option])
             place("응용 프로그램", URL(filePath: "/Applications", directoryHint: .isDirectory), "a")
+            Divider()
+            Section("볼륨") {
+                ForEach(workspace.volumes, id: \.self) { volume in
+                    Button((try? volume.resourceValues(forKeys: [.volumeLocalizedNameKey]))?.volumeLocalizedName ?? volume.lastPathComponent) {
+                        workspace.go(to: volume)
+                    }
+                    .disabled(off)
+                }
+                Button("현재 볼륨 꺼내기") { run(.eject) }.keyboardShortcut("e").disabled(off)
+            }
             Divider()
             Section("즐겨찾기") {
                 ForEach(Array(workspace.favorites.folders.enumerated()), id: \.element) { index, folder in
