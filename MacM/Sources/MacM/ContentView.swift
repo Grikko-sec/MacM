@@ -196,7 +196,7 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .font(.system(size: max(12, workspace.fontSize - 2)))
+        .font(.system(size: max(13, workspace.fontSize - 1)))
     }
 
     private func row(_ folder: URL, name: String, symbol: String, current: String) -> some View {
