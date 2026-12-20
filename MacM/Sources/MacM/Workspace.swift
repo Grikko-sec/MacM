@@ -235,6 +235,7 @@ final class PanelModel {
     }
 
     func setCursor(_ id: FileItem.ID) { state.setCursor(id) }
+    func clearCursor() { state.clearCursor() }
     func setMarks(_ ids: Set<FileItem.ID>) { state.setMarks(ids) }
     func setSort(_ key: SortKey, ascending: Bool) { state.setSort(key, ascending: ascending) }
     func markAllVisible() { state.markAllVisible() }

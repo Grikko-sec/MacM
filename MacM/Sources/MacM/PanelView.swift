@@ -34,6 +34,14 @@ final class PanelView: NSView {
     private let dateColumn = NSTableColumn(identifier: .init("date"))
 
     private var shownItems: [FileItem] = []
+    /// 목록 보기 맨 위의 ‘..’ 행(상위 폴더). 최상위(/)와 아이콘 보기에는 없다. 있으면 항목 행 번호가 하나씩 밀린다.
+    private var hasParentRow = false
+    private var rowOffset: Int { hasParentRow ? 1 : 0 }
+    /// 표의 행 번호 → 항목 번호. ‘..’ 행이면 nil.
+    private func itemIndex(row: Int) -> Int? {
+        let index = row - rowOffset
+        return index >= 0 && index < shownItems.count ? index : nil
+    }
     private var shownMarks: Set<FileItem.ID> = []
     private var shownCursor: FileItem.ID?
     private var shownSizes: [FileItem.ID: Int64] = [:]
@@ -295,6 +303,13 @@ final class PanelView: NSView {
         markColumn.minWidth = size + 8
         markColumn.maxWidth = size + 8
         pathControl.font = .systemFont(ofSize: size - 2)
+        // 뒤로·앞으로 버튼은 목록 글자 크기만큼 크게.
+        for (button, symbol, title) in [
+            (backButton, "chevron.left", "뒤로"), (forwardButton, "chevron.right", "앞으로"),
+        ] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+                .withSymbolConfiguration(.init(pointSize: size + 3, weight: .semibold))
+        }
         tabControl.font = .systemFont(ofSize: size - 3)
         shownTabs = []
         pathLabel.font = .systemFont(ofSize: size - 2)
@@ -332,13 +347,15 @@ final class PanelView: NSView {
         markColumn.isHidden = state.marked.isEmpty
         if isIcons, renaming == nil, state.visible != shownItems || state.marked != shownMarks {
             shownItems = state.visible
+            hasParentRow = false
             shownMarks = state.marked
             isSyncingSelection = true
             grid.reloadData()
             isSyncingSelection = false
             shownCursor = nil  // 다시 읽은 뒤 커서 칸이 보이게 한다.
-        } else if renaming == nil, state.visible != shownItems {
+        } else if renaming == nil, state.visible != shownItems || hasParentRow != (state.folder.path != "/") {
             shownItems = state.visible
+            hasParentRow = state.folder.path != "/"
             shownMarks = state.marked
             shownSizes = state.folderSizes
             isSyncingSelection = true
@@ -348,12 +365,12 @@ final class PanelView: NSView {
             shownSizes = state.folderSizes
             shownMarks = state.marked
             table.reloadData(
-                forRowIndexes: IndexSet(integersIn: 0..<shownItems.count),
+                forRowIndexes: IndexSet(integersIn: 0..<shownItems.count + rowOffset),
                 columnIndexes: IndexSet([markColumn, sizeColumn].map { table.column(withIdentifier: $0.identifier) }))
         } else if state.marked != shownMarks {
             shownMarks = state.marked
             table.reloadData(
-                forRowIndexes: IndexSet(integersIn: 0..<shownItems.count),
+                forRowIndexes: IndexSet(integersIn: 0..<shownItems.count + rowOffset),
                 columnIndexes: IndexSet(integer: table.column(withIdentifier: markColumn.identifier)))
         }
         let cursorChanged = state.cursor != shownCursor
@@ -454,10 +471,12 @@ final class PanelView: NSView {
             }
             return
         }
-        if table.selectedRow != row {
+        // 커서가 없으면 ‘..’ 행, 있으면 ‘..’ 행만큼 밀린 자리.
+        let tableRow = row >= 0 ? row + rowOffset : (hasParentRow && cursor == nil ? 0 : -1)
+        if table.selectedRow != tableRow {
             isSyncingSelection = true
-            if row >= 0 {
-                table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            if tableRow >= 0 {
+                table.selectRowIndexes(IndexSet(integer: tableRow), byExtendingSelection: false)
             } else {
                 table.deselectAll(nil)
             }
@@ -465,7 +484,7 @@ final class PanelView: NSView {
         }
         if cursor != shownCursor {
             shownCursor = cursor
-            if row >= 0 { table.scrollRowToVisible(row) }
+            if tableRow >= 0 { table.scrollRowToVisible(tableRow) }
         }
     }
 
@@ -536,7 +555,8 @@ final class PanelView: NSView {
 
     private func openCursorItem() {
         guard let item = panel.state.cursorItem else {
-            NSSound.beep()
+            // ‘..’ 행에서 열기: 상위 폴더로.
+            if hasParentRow { panel.navigate(.parent) } else { NSSound.beep() }
             return
         }
         if item.isFolder {
@@ -562,7 +582,7 @@ final class PanelView: NSView {
             return
         }
         guard renaming == nil, let item = panel.state.cursorItem,
-            let row = shownItems.firstIndex(where: { $0.id == item.id })
+            let row = shownItems.firstIndex(where: { $0.id == item.id }).map({ $0 + rowOffset })
         else {
             NSSound.beep()
             return
@@ -781,7 +801,7 @@ final class PanelView: NSView {
             let frame = grid.frameForItem(at: row)
             popover.show(relativeTo: frame, of: grid, preferredEdge: .maxX)
         } else {
-            popover.show(relativeTo: table.rect(ofRow: row), of: table, preferredEdge: .maxX)
+            popover.show(relativeTo: table.rect(ofRow: row + rowOffset), of: table, preferredEdge: .maxX)
         }
         folderPeek = popover
     }
@@ -805,6 +825,10 @@ final class PanelView: NSView {
 
     @objc private func doubleClicked() {
         guard table.clickedRow >= 0 else { return }
+        if hasParentRow, table.clickedRow == 0 {
+            panel.navigate(.parent)
+            return
+        }
         openCursorItem()
     }
 
@@ -820,12 +844,14 @@ final class PanelView: NSView {
 // MARK: - 목록
 
 extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
-    func numberOfRows(in tableView: NSTableView) -> Int { shownItems.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { shownItems.count + rowOffset }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let tableColumn, row < shownItems.count else { return nil }
-        let item = shownItems[row]
+        guard let tableColumn else { return nil }
         let size = fontSize
+        if hasParentRow, row == 0 { return parentRowCell(tableColumn) }
+        guard let index = itemIndex(row: row) else { return nil }
+        let item = shownItems[index]
         switch tableColumn.identifier {
         case markColumn.identifier:
             let cell = makeCell("mark", text: false, image: size)
@@ -839,6 +865,7 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
             cell.textField?.attributedStringValue = Tags.title(item.name, tags: item.tags, size: size, cloud: item.cloud)
             cell.textField?.lineBreakMode = .byTruncatingMiddle  // 확장자가 남도록 가운데를 줄인다
             cell.imageView?.image = IconCache.icon(for: item)
+            cell.imageView?.contentTintColor = nil  // ‘..’ 행에 썼던 셀을 다시 쓸 때
             cell.toolTip = item.url.path
             return cell
         case sizeColumn.identifier:
@@ -864,7 +891,7 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
     // MARK: 끌어서 놓기
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-        row < shownItems.count ? shownItems[row].url as NSURL : nil
+        itemIndex(row: row).map { shownItems[$0].url as NSURL }
     }
 
     /// 표시된 항목을 끌면 표시 항목 전체를 넘긴다.
@@ -872,7 +899,7 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
         _ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint,
         forRowIndexes rowIndexes: IndexSet
     ) {
-        guard let row = rowIndexes.first, row < shownItems.count, shownMarks.contains(shownItems[row].id) else { return }
+        guard let row = rowIndexes.first, let index = itemIndex(row: row), shownMarks.contains(shownItems[index].id) else { return }
         session.draggingPasteboard.clearContents()
         session.draggingPasteboard.writeObjects(panel.state.targets.map { $0.url as NSURL })
         session.draggingFormation = .stack
@@ -908,10 +935,12 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
 
     /// 폴더 행 위에 놓으면 그 폴더, 그 밖에는 패널의 현재 폴더.
     private func dropTarget(row: Int, operation: NSTableView.DropOperation, urls: [URL]) -> URL {
-        if operation == .on, row >= 0, row < shownItems.count, shownItems[row].isFolder,
-            !urls.contains(where: { $0.path == shownItems[row].url.path })
+        // ‘..’ 행에 놓으면 상위 폴더로.
+        if operation == .on, hasParentRow, row == 0 { return panel.state.folder.deletingLastPathComponent() }
+        if operation == .on, let index = itemIndex(row: row), shownItems[index].isFolder,
+            !urls.contains(where: { $0.path == shownItems[index].url.path })
         {
-            return shownItems[row].url
+            return shownItems[index].url
         }
         return panel.state.folder
     }
@@ -929,8 +958,35 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         let row = table.selectedRow
-        guard !isSyncingSelection, row >= 0, row < shownItems.count else { return }
-        panel.setCursor(shownItems[row].id)
+        guard !isSyncingSelection, row >= 0 else { return }
+        if hasParentRow, row == 0 {
+            if panel.state.cursor != nil { panel.clearCursor() }
+        } else if let index = itemIndex(row: row) {
+            panel.setCursor(shownItems[index].id)
+        }
+    }
+
+    /// ‘..’ 행: 이름 칸에만 ‘..’과 위쪽 화살표, 나머지 칸은 비운다.
+    private func parentRowCell(_ column: NSTableColumn) -> NSView? {
+        let size = fontSize
+        switch column.identifier {
+        case nameColumn.identifier:
+            let cell = makeCell("name", text: true, image: size + 3)
+            cell.textField?.font = .systemFont(ofSize: size)
+            cell.textField?.stringValue = ".."
+            cell.imageView?.image = NSImage(systemSymbolName: "arrow.turn.left.up", accessibilityDescription: "상위 폴더")
+            cell.imageView?.contentTintColor = .secondaryLabelColor
+            cell.toolTip = "상위 폴더: " + panel.state.folder.deletingLastPathComponent().path
+            return cell
+        case markColumn.identifier:
+            let cell = makeCell("mark", text: false, image: size)
+            cell.imageView?.image = nil
+            return cell
+        default:
+            let cell = makeCell(column.identifier.rawValue, text: true, image: nil)
+            cell.textField?.stringValue = ""
+            return cell
+        }
     }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
@@ -993,7 +1049,8 @@ extension PanelView: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         activate()
-        let row = isIcons ? grid.clickedIndex : table.clickedRow
+        // ‘..’ 행을 우클릭하면 빈 곳과 같은 메뉴.
+        let row = isIcons ? grid.clickedIndex : (itemIndex(row: table.clickedRow) ?? -1)
         // 표시되지 않은 행을 누르면 그 행으로 커서를 옮긴다(Finder와 같다).
         if row >= 0, row < shownItems.count, !shownMarks.contains(shownItems[row].id) {
             panel.setCursor(shownItems[row].id)

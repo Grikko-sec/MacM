@@ -56,6 +56,24 @@ private func loaded(_ items: [FileItem], at path: String = "/root") -> PanelStat
         #expect(state.forwardStack.map(\.path) == ["/root/sub"])
     }
 
+    @Test func 상위_행에_있으면_작업_대상이_없고_다시_읽어도_그대로다() {
+        var state = loaded([file("/root/1"), file("/root/2")])
+        state.clearCursor()
+        #expect(state.cursorItem == nil)
+        #expect(state.targets.isEmpty)
+        state.complete(state.begin(.reload)!, items: [file("/root/1"), file("/root/2"), file("/root/3")])
+        #expect(state.cursor == nil)
+        state.setCursor("/root/1")
+        #expect(state.targets.map(\.name) == ["1"])
+    }
+
+    @Test func 다른_폴더로_가면_상위_행이_아니라_첫_항목에_커서가_간다() {
+        var state = loaded([dir("/root/sub")])
+        state.clearCursor()
+        state.complete(state.begin(.open, to: folder("/root/sub"))!, items: [file("/root/sub/x")])
+        #expect(state.cursor == "/root/sub/x")
+    }
+
     @Test func 다시_읽기는_표시와_커서를_유지한다() {
         var state = loaded([file("/root/1"), file("/root/2"), file("/root/3")])
         state.setCursor("/root/1")

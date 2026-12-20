@@ -94,10 +94,13 @@ public struct PanelState: Sendable {
         if request.kind == .reload {
             // 같은 폴더 다시 읽기: 표시·필터·커서를 유지한다.
             let previousIndex = visible.firstIndex { $0.id == cursor }
+            let wasOnParentRow = cursor == nil && !visible.isEmpty
             items = sorted
             marked.formIntersection(sorted.map(\.id))
             if let select = request.select { cursor = select }
             recomputeVisible(preferredIndex: previousIndex)
+            // ‘..’ 행에 있었으면 자동 새로 고침 뒤에도 그대로 둔다.
+            if wasOnParentRow, request.select == nil { cursor = nil }
             return true
         }
 
@@ -142,6 +145,11 @@ public struct PanelState: Sendable {
 
     public mutating func setCursor(_ id: FileItem.ID) {
         if visible.contains(where: { $0.id == id }) { cursor = id }
+    }
+
+    /// 목록 맨 위 ‘..’ 행(상위 폴더)에 있을 때: 커서가 어느 항목에도 없어서 복사·삭제 같은 작업 대상이 없다.
+    public mutating func clearCursor() {
+        cursor = nil
     }
 
     public mutating func toggleMarkAndAdvance() {
