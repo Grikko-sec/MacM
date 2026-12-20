@@ -10,7 +10,7 @@ Mdir에서 출발한 macOS용 두 패널 파일 관리자입니다. 키보드만
 
 ## 설치
 
-[Releases](https://github.com/Grikko-sec/MacM/releases/latest)에서 `MacM-버전.zip`을 받아 풀고 `MacM.app`을 응용 프로그램 폴더로 옮깁니다.
+[Releases](https://github.com/Grikko-sec/MacM/releases/latest)에서 `MacM-버전.dmg`를 받아 열고 `MacM.app`을 옆의 `Applications` 폴더로 끌어 놓습니다. (`MacM-버전.zip`을 받아 풀어도 같습니다.)
 아직 Apple 개발자 서명·공증이 없어 처음 열 때 macOS가 막습니다. 다음 중 하나로 한 번만 허용하면 됩니다.
 
 - Finder에서 `MacM.app`을 Control-클릭 → 열기, 또는 시스템 설정 → 개인정보 보호 및 보안 → ‘그래도 열기’
@@ -39,7 +39,7 @@ cd MacM
 scripts/release.sh 0.2.0       # Info.plist 버전을 바꿔 커밋하고 v0.2.0 태그를 올린다
 ```
 
-태그가 올라가면 GitHub Actions(`.github/workflows/release.yml`)가 테스트·빌드 후 zip을 Sparkle 키(저장소 암호 `SPARKLE_PRIVATE_KEY`)로 서명하고, zip과 `appcast.xml`을 Releases에 올립니다.
+태그가 올라가면 GitHub Actions(`.github/workflows/release.yml`)가 테스트·빌드 후 zip을 Sparkle 키(저장소 암호 `SPARKLE_PRIVATE_KEY`)로 서명하고, 설치용 DMG와 zip, `appcast.xml`을 Releases에 올립니다.
 서명 개인 키는 만든 Mac의 키체인(계정 `MacM`)에도 있습니다. 잃어버리면 기존 사용자에게 업데이트를 보낼 수 없으니 지우지 마세요.
 
 앱 서명은 자체 서명 인증서(‘MacM Self-Signed’, 저장소 암호 `MACM_SIGNING_P12`·`MACM_SIGNING_PASSWORD`)로 합니다.

@@ -165,6 +165,7 @@ struct Sidebar: View {
                     workspace.toggleFavorites(from: workspace.activeSide)
                 } label: {
                     Label("\(selected ? "선택한" : "현재") 폴더 \(remove ? "빼기" : "추가")", systemImage: remove ? "star.slash" : "plus")
+                        .font(.system(size: workspace.sidebarFontSize - 1))
                 }
                 .help(candidates.map(\.path).joined(separator: "\n"))
                 .buttonStyle(.borderless)
@@ -196,7 +197,6 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .font(.system(size: workspace.sidebarFontSize))
     }
 
     private func row(_ folder: URL, name: String, symbol: String, current: String) -> some View {
@@ -224,7 +224,8 @@ struct Sidebar: View {
         Button(action: perform) {
             Label {
                 HStack(spacing: 4) {
-                    Text(name).lineLimit(1).truncationMode(.middle)
+                    // 사이드바 목록은 목록 전체에 준 글자 크기를 무시하므로 항목마다 준다.
+                    Text(name).font(.system(size: workspace.sidebarFontSize)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
                     // 즐겨찾기를 열 패널·탭(‘왼쪽 2’).
                     if let badge {
@@ -232,9 +233,13 @@ struct Sidebar: View {
                     }
                 }
             } icon: {
+                // 아이콘은 글자 크기에 맞춰 칸 안에 들어가게 줄이고 늘린다.
+                let side = max(16, (workspace.sidebarFontSize * 1.15).rounded())
                 Image(systemName: symbol)
+                    .resizable()
+                    .scaledToFit()
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 16, height: 16)
+                    .frame(width: side, height: side)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())

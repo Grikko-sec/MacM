@@ -79,7 +79,17 @@ jobs:
           </rss>
           EOF
 
+      # 사람이 내려받아 설치하는 DMG: 앱과 응용 프로그램 폴더 바로가기. 자동 업데이트(Sparkle)는 zip을 쓴다.
+      - name: DMG 만들기
+        run: |
+          staging="$RUNNER_TEMP/dmg"
+          mkdir -p "$staging"
+          ditto build/MacM.app "$staging/MacM.app"
+          ln -s /Applications "$staging/Applications"
+          hdiutil create -volname "MacM $VERSION" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "MacM-$VERSION.dmg"
+          codesign --force --sign "$SIGN_IDENTITY" --keychain "$SIGN_KEYCHAIN" "MacM-$VERSION.dmg"
+
       - name: 릴리스 올리기
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "MacM-$VERSION.zip" appcast.xml --title "MacM $VERSION" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" "MacM-$VERSION.dmg" "MacM-$VERSION.zip" appcast.xml --title "MacM $VERSION" --generate-notes
