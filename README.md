@@ -26,8 +26,8 @@ Mdir에서 출발한 macOS용 두 패널 파일 관리자입니다. 키보드만
 ```sh
 cd MacM
 swift test                     # 단위 테스트
-scripts/bundle.sh release      # build/MacM.app 생성
-open build/MacM.app
+scripts/bundle.sh release      # .build/app/MacM.app 생성 (숨김 폴더라 Spotlight에 안 뜸)
+open .build/app/MacM.app
 ```
 
 `MacM/Package.swift`를 Xcode에서 열어도 됩니다.

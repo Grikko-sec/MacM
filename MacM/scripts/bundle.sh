@@ -1,11 +1,12 @@
 #!/bin/zsh
-# 실행 파일을 빌드해 build/MacM.app 번들로 묶는다. 사용: scripts/bundle.sh [debug|release]
+# 실행 파일을 빌드해 .build/app/MacM.app 번들로 묶는다. 사용: scripts/bundle.sh [debug|release]
+# 점으로 시작하는 숨김 폴더라 Spotlight가 이 빌드를 색인하지 않아, 검색에 MacM이 두 개 뜨지 않는다.
 set -euo pipefail
 cd "${0:A:h}/.."
 config="${1:-debug}"
 swift build -c "$config"
 bin="$(swift build -c "$config" --show-bin-path)/MacM"
-app="build/MacM.app"
+app=".build/app/MacM.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp "$bin" "$app/Contents/MacOS/MacM"

@@ -51,14 +51,14 @@ jobs:
       - name: 빌드
         run: |
           scripts/bundle.sh release
-          codesign -dr - build/MacM.app 2>&1 | grep "certificate leaf"
+          codesign -dr - .build/app/MacM.app 2>&1 | grep "certificate leaf"
 
       - name: 압축과 서명
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           zip="MacM-$VERSION.zip"
-          ditto -c -k --keepParent build/MacM.app "$zip"
+          ditto -c -k --keepParent .build/app/MacM.app "$zip"
           sig="$(echo "$SPARKLE_PRIVATE_KEY" | .build/artifacts/sparkle/Sparkle/bin/sign_update --ed-key-file - "$zip")"
           url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$zip"
           cat > appcast.xml <<EOF
@@ -84,7 +84,7 @@ jobs:
         run: |
           staging="$RUNNER_TEMP/dmg"
           mkdir -p "$staging"
-          ditto build/MacM.app "$staging/MacM.app"
+          ditto .build/app/MacM.app "$staging/MacM.app"
           ln -s /Applications "$staging/Applications"
           hdiutil create -volname "MacM $VERSION" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "MacM-$VERSION.dmg"
           codesign --force --sign "$SIGN_IDENTITY" --keychain "$SIGN_KEYCHAIN" "MacM-$VERSION.dmg"
