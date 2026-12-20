@@ -509,6 +509,24 @@ final class Workspace {
         }
     }
 
+    // MARK: 즐겨찾기
+
+    /// 즐겨찾기에 넣을 폴더: 고른(커서·표시) 폴더가 있으면 그 폴더들, 없으면 패널의 현재 폴더.
+    func favoriteCandidates(_ side: Side) -> (folders: [URL], selected: Bool) {
+        let state = panel(side).state
+        let folders = state.targets.filter(\.isFolder).map(\.url)
+        return folders.isEmpty ? ([state.folder], false) : (folders, true)
+    }
+
+    /// 모두 즐겨찾기에 있으면 빼고, 아니면 없는 것을 넣는다.
+    func toggleFavorites(from side: Side) {
+        let (folders, _) = favoriteCandidates(side)
+        let remove = folders.allSatisfy(favorites.contains)
+        for folder in folders where favorites.contains(folder) == remove { favorites.toggle(folder) }
+        let subject = folders.count == 1 ? "‘\(FavoritesStore.name(for: folders[0]))’" : "폴더 \(folders.count)개"
+        show(remove ? "\(subject)을(를) 즐겨찾기에서 뺐습니다." : "\(subject)을(를) 즐겨찾기에 추가했습니다.")
+    }
+
     // MARK: 비교·볼륨·터미널
 
     /// 두 패널에서 한쪽에만 있거나 더 새로운 항목을 표시한다.

@@ -406,9 +406,7 @@ final class PanelView: NSView {
         case .closeTab: return panel.closeTab()
         case .nextTab: return panel.cycleTab(by: 1)
         case .previousTab: return panel.cycleTab(by: -1)
-        case .addFavorite:
-            let added = workspace.favorites.toggle(panel.state.folder)
-            workspace.show(added ? "‘\(panel.displayName)’을(를) 즐겨찾기에 추가했습니다." : "‘\(panel.displayName)’을(를) 즐겨찾기에서 뺐습니다.")
+        case .addFavorite: workspace.toggleFavorites(from: side)
         }
         return true
     }
@@ -547,18 +545,15 @@ final class PanelView: NSView {
         panel.navigate(.open, to: folder)
     }
 
-    @objc private func toggleFavorite() { _ = handle(.addFavorite) }
+    /// ☆ 메뉴: 경로 옆 별이라 현재 폴더에만 적용한다.
+    @objc private func toggleFavorite() {
+        let folder = panel.state.folder
+        let added = workspace.favorites.toggle(folder)
+        workspace.show("‘\(FavoritesStore.name(for: folder))’을(를) 즐겨찾기\(added ? "에 추가했습니다" : "에서 뺐습니다").")
+    }
 
     /// 우클릭한 폴더(표시가 있으면 표시한 폴더들)를 즐겨찾기에 넣는다. 모두 이미 있으면 뺀다.
-    @objc private func toggleFavoriteFolders() {
-        let folders = panel.state.targets.filter(\.isFolder)
-        let remove = folders.allSatisfy { workspace.favorites.contains($0.url) }
-        for folder in folders where workspace.favorites.contains(folder.url) == remove {
-            workspace.favorites.toggle(folder.url)
-        }
-        let subject = folders.count == 1 ? "‘\(folders[0].name)’" : "폴더 \(folders.count)개"
-        workspace.show(remove ? "\(subject)을(를) 즐겨찾기에서 뺐습니다." : "\(subject)을(를) 즐겨찾기에 추가했습니다.")
-    }
+    @objc private func toggleFavoriteFolders() { workspace.toggleFavorites(from: side) }
 
     // MARK: 미리보기
 
@@ -870,7 +865,11 @@ extension PanelView: NSMenuDelegate {
             add("Finder에서 보기", .revealInFinder)
             add("경로 복사", .copyPath)
             menu.addItem(.separator())
-            add(workspace.favorites.contains(panel.state.folder) ? "현재 폴더를 즐겨찾기에서 빼기" : "현재 폴더를 즐겨찾기에 추가", .addFavorite)
+            let current = NSMenuItem(
+                title: workspace.favorites.contains(panel.state.folder) ? "현재 폴더를 즐겨찾기에서 빼기" : "현재 폴더를 즐겨찾기에 추가",
+                action: #selector(toggleFavorite), keyEquivalent: "")
+            current.target = self
+            menu.addItem(current)
             add("터미널에서 열기", .openTerminal)
             add("폴더 크기 계산", .calculateSizes)
             add("두 폴더 비교", .compare)

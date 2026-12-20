@@ -117,12 +117,17 @@ struct AppCommands: Commands {
                     }
                 }
             }
-            Button(workspace.favorites.contains(workspace.active.state.folder) ? "현재 폴더를 즐겨찾기에서 빼기" : "현재 폴더를 즐겨찾기에 추가") {
-                run(.addFavorite)
-            }
+            Button(favoriteTitle) { run(.addFavorite) }
             .keyboardShortcut("t", modifiers: [.command, .control])
             .disabled(off)
         }
+    }
+
+    /// ⌃⌘T: 고른 폴더가 있으면 그 폴더, 없으면 현재 폴더.
+    private var favoriteTitle: String {
+        let (folders, selected) = workspace.favoriteCandidates(workspace.activeSide)
+        let remove = folders.allSatisfy(workspace.favorites.contains)
+        return "\(selected ? "선택한" : "현재") 폴더를 즐겨찾기\(remove ? "에서 빼기" : "에 추가")"
     }
 
     private func folder(_ directory: FileManager.SearchPathDirectory) -> URL? {

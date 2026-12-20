@@ -145,12 +145,14 @@ struct Sidebar: View {
                         }
                     }
                 }
+                let (candidates, selected) = workspace.favoriteCandidates(workspace.activeSide)
+                let remove = candidates.allSatisfy(workspace.favorites.contains)
                 Button {
-                    workspace.favorites.toggle(workspace.active.state.folder)
+                    workspace.toggleFavorites(from: workspace.activeSide)
                 } label: {
-                    Label(workspace.favorites.contains(workspace.active.state.folder) ? "현재 폴더 빼기" : "현재 폴더 추가",
-                          systemImage: workspace.favorites.contains(workspace.active.state.folder) ? "star.slash" : "plus")
+                    Label("\(selected ? "선택한" : "현재") 폴더 \(remove ? "빼기" : "추가")", systemImage: remove ? "star.slash" : "plus")
                 }
+                .help(candidates.map(\.path).joined(separator: "\n"))
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
             }
