@@ -542,13 +542,13 @@ final class PanelView: NSView {
 
     @objc private func openFavorite(_ sender: NSMenuItem) {
         guard let folder = sender.representedObject as? URL else { return }
-        panel.navigate(.open, to: folder)
+        workspace.openFavorite(folder, side: side)
     }
 
     /// ☆ 메뉴: 경로 옆 별이라 현재 폴더에만 적용한다.
     @objc private func toggleFavorite() {
         let folder = panel.state.folder
-        let added = workspace.favorites.toggle(folder)
+        let added = workspace.favorites.toggle(folder, place: workspace.place(side))
         workspace.show("‘\(FavoritesStore.name(for: folder))’을(를) 즐겨찾기\(added ? "에 추가했습니다" : "에서 뺐습니다").")
     }
 

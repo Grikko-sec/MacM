@@ -108,7 +108,7 @@ struct AppCommands: Commands {
             Divider()
             Section("즐겨찾기") {
                 ForEach(Array(workspace.favorites.folders.enumerated()), id: \.element) { index, folder in
-                    let button = Button(FavoritesStore.name(for: folder)) { workspace.go(to: folder) }
+                    let button = Button(FavoritesStore.name(for: folder)) { workspace.openFavorite(folder) }
                         .disabled(off)
                     if index < 9 {
                         button.keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)

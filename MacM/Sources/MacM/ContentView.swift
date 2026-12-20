@@ -131,10 +131,19 @@ struct Sidebar: View {
                     workspace.airDrop(from: workspace.activeSide)
                 }
                 ForEach(workspace.favorites.folders, id: \.self) { folder in
-                    row(folder, name: FavoritesStore.name(for: folder), symbol: FavoritesStore.symbol(for: folder), current: current)
+                    let place = workspace.favorites.places[folder.path]
+                    let here = workspace.place(workspace.activeSide)
+                    item(FavoritesStore.name(for: folder), symbol: FavoritesStore.symbol(for: folder),
+                        badge: place?.label, selected: current == folder.path) { workspace.openFavorite(folder) }
+                        .help(folder.path + "\n" + (place.map { "\($0.label)번 탭에서 열림" } ?? "보고 있는 탭에서 열림"))
                         .contextMenu {
                             Button("왼쪽 패널에서 열기") { workspace.go(to: folder, side: .left) }
                             Button("오른쪽 패널에서 열기") { workspace.go(to: folder, side: .right) }
+                            Divider()
+                            Button("\(here.label)번 탭에서 열리게 지정") { workspace.favorites.setPlace(here, for: folder) }
+                                .disabled(place == here)
+                            Button("열 탭 지정 없애기") { workspace.favorites.setPlace(nil, for: folder) }
+                                .disabled(place == nil)
                             Divider()
                             Button("즐겨찾기에서 빼기") { workspace.favorites.toggle(folder) }
                         }
@@ -144,7 +153,9 @@ struct Sidebar: View {
                     for provider in providers {
                         _ = provider.loadObject(ofClass: URL.self) { url, _ in
                             guard let url, FileSystem.isDirectory(url.resolvingSymlinksInPath()) else { return }
-                            Task { @MainActor in workspace.favorites.insert(url, at: index) }
+                            Task { @MainActor in
+                                workspace.favorites.insert(url, at: index, place: workspace.place(workspace.activeSide))
+                            }
                         }
                     }
                 }
@@ -207,10 +218,19 @@ struct Sidebar: View {
         item(name, symbol: symbol, selected: false, perform: perform).help(help)
     }
 
-    private func item(_ name: String, symbol: String, selected: Bool, perform: @escaping () -> Void) -> some View {
+    private func item(
+        _ name: String, symbol: String, badge: String? = nil, selected: Bool, perform: @escaping () -> Void
+    ) -> some View {
         Button(action: perform) {
             Label {
-                Text(name).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 4) {
+                    Text(name).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    // 즐겨찾기를 열 패널·탭(‘왼쪽 2’).
+                    if let badge {
+                        Text(badge).font(.caption2).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    }
+                }
             } icon: {
                 Image(systemName: symbol)
                     .foregroundStyle(Color.accentColor)

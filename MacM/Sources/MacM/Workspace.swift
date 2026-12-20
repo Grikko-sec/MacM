@@ -23,7 +23,7 @@ final class PanelModel {
     /// 탭마다의 상태. 선택된 탭의 최신 상태는 `state`에 있고, 이 배열의 같은 자리는 탭을 바꿀 때 갱신한다.
     private(set) var tabs: [PanelState] = []
     private(set) var selectedTab = 0
-    static let maxTabs = 5
+    nonisolated static let maxTabs = 5
     /// 현재 폴더가 있는 볼륨의 남은 공간.
     private(set) var freeSpace: Int64?
     /// 마지막 폴더를 기억하는 키. 다음 실행 때 이 폴더에서 시작한다.
@@ -91,6 +91,13 @@ final class PanelModel {
         isFilterVisible = false
         saveTabs()
         navigate(.reload)
+    }
+
+    /// 즐겨찾기를 열 탭으로 간다. 그 번호의 탭이 없으면 빈 탭을 늘려 만든다(최대 5개).
+    func showTab(_ index: Int) {
+        let index = min(index, Self.maxTabs - 1)
+        while tabs.count <= index { tabs.append(PanelState(folder: state.folder)) }
+        if index != selectedTab { select(tab: index) }
     }
 
     func cycleTab(by step: Int) -> Bool {
@@ -525,11 +532,24 @@ final class Workspace {
         return folders.isEmpty ? ([state.folder], false) : (folders, true)
     }
 
-    /// 모두 즐겨찾기에 있으면 빼고, 아니면 없는 것을 넣는다.
+    /// 지금 이 패널에서 보고 있는 탭. 즐겨찾기를 넣을 때 함께 저장한다.
+    func place(_ side: Side) -> FavoritePlace { FavoritePlace(side: side, tab: panel(side).selectedTab) }
+
+    /// 즐겨찾기를 연다. 넣을 때의 패널·탭이 있으면 그 탭에서, 없으면(예전·Finder에서 가져온 것) side 패널의 지금 탭에서.
+    func openFavorite(_ folder: URL, side: Side? = nil) {
+        guard let place = favorites.places[folder.path] else {
+            go(to: folder, side: side)
+            return
+        }
+        panel(place.side).showTab(place.tab)
+        go(to: folder, side: place.side)
+    }
+
+    /// 모두 즐겨찾기에 있으면 빼고, 아니면 없는 것을 넣는다. 넣을 때 지금 패널·탭을 함께 저장한다.
     func toggleFavorites(from side: Side) {
         let (folders, _) = favoriteCandidates(side)
         let remove = folders.allSatisfy(favorites.contains)
-        for folder in folders where favorites.contains(folder) == remove { favorites.toggle(folder) }
+        for folder in folders where favorites.contains(folder) == remove { favorites.toggle(folder, place: place(side)) }
         let subject = folders.count == 1 ? "‘\(FavoritesStore.name(for: folders[0]))’" : "폴더 \(folders.count)개"
         show(remove ? "\(subject)을(를) 즐겨찾기에서 뺐습니다." : "\(subject)을(를) 즐겨찾기에 추가했습니다.")
     }
@@ -640,7 +660,10 @@ final class Workspace {
 @MainActor @Observable
 final class FavoritesStore {
     private(set) var folders: [URL] = []
+    /// 즐겨찾기마다 열 패널·탭(경로 → 자리). 없으면 누를 때 보고 있는 탭에서 연다.
+    private(set) var places: [String: FavoritePlace] = [:]
     private let key = "favorites"
+    private let placesKey = "favoritePlaces"
 
     init() {
         if let saved = UserDefaults.standard.array(forKey: key) as? [Data] {
@@ -656,6 +679,8 @@ final class FavoritesStore {
                 }
                 + [URL(filePath: "/Applications", directoryHint: .isDirectory)]
         }
+        let savedPlaces = UserDefaults.standard.dictionary(forKey: placesKey) as? [String: String] ?? [:]
+        places = savedPlaces.compactMapValues(FavoritePlace.init(text:))
         // Finder 사이드바 즐겨찾기를 한 번 가져와 Finder와 같은 순서로 맞춘다.
         // 그 파일은 ‘전체 디스크 접근’이 있어야 읽히므로, 읽힐 때까지 실행할 때마다 다시 시도한다.
         if !UserDefaults.standard.bool(forKey: "importedFinderFavorites"), importFinderFavorites() > 0 {
@@ -737,17 +762,24 @@ final class FavoritesStore {
 
     /// 있으면 빼고 없으면 넣는다. 넣었으면 true.
     @discardableResult
-    func toggle(_ folder: URL) -> Bool {
+    func toggle(_ folder: URL, place: FavoritePlace? = nil) -> Bool {
         let added = !contains(folder)
         if added { folders.append(folder) } else { folders.removeAll { $0.path == folder.path } }
+        places[folder.path] = added ? place : nil
         save()
         return added
     }
 
+    /// 즐겨찾기를 열 패널·탭을 바꾼다. nil이면 지정을 없앤다(누를 때 보고 있는 탭에서 열림).
+    func setPlace(_ place: FavoritePlace?, for folder: URL) {
+        places[folder.path] = place
+        save()
+    }
+
     /// 사이드바에 끌어다 놓은 폴더를 그 자리에 넣는다. 이미 있으면 그 자리로 옮긴다.
-    func insert(_ folder: URL, at index: Int) {
+    func insert(_ folder: URL, at index: Int, place: FavoritePlace) {
         let position = folders.firstIndex { $0.path == folder.path }
-        if let position { folders.remove(at: position) }
+        if let position { folders.remove(at: position) } else { places[folder.path] = place }
         let target = position.map { $0 < index ? index - 1 : index } ?? index
         folders.insert(folder, at: min(max(target, 0), folders.count))
         save()
@@ -760,6 +792,35 @@ final class FavoritesStore {
 
     private func save() {
         UserDefaults.standard.set(folders.compactMap { try? $0.bookmarkData() }, forKey: key)
+        let paths = Set(folders.map(\.path))
+        places = places.filter { paths.contains($0.key) }
+        UserDefaults.standard.set(places.mapValues(\.text), forKey: placesKey)
+    }
+}
+
+/// 즐겨찾기를 열 자리: 왼쪽·오른쪽 패널과 탭 번호(0부터). 저장은 "left:1" 꼴.
+struct FavoritePlace: Equatable {
+    let side: Side
+    let tab: Int
+
+    var text: String { "\(side == .left ? "left" : "right"):\(tab)" }
+    /// 사이드바·메뉴에 보일 꼴: ‘왼쪽 2’.
+    var label: String { "\(side == .left ? "왼쪽" : "오른쪽") \(tab + 1)" }
+
+    init(side: Side, tab: Int) {
+        self.side = side
+        self.tab = tab
+    }
+
+    init?(text: String) {
+        let parts = text.split(separator: ":")
+        guard parts.count == 2, let tab = Int(parts[1]), (0..<PanelModel.maxTabs).contains(tab) else { return nil }
+        switch parts[0] {
+        case "left": side = .left
+        case "right": side = .right
+        default: return nil
+        }
+        self.tab = tab
     }
 }
 
