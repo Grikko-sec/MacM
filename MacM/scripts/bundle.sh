@@ -13,5 +13,9 @@ ditto "${bin:h}/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework" 
 install_name_tool -add_rpath @executable_path/../Frameworks "$app/Contents/MacOS/MacM" 2>/dev/null
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-codesign --force --sign - "$app" >/dev/null   # 로컬 실행용 임시 서명. 배포 서명은 7장 배포 단계에서.
+# 서명: SIGN_IDENTITY가 있으면 그 인증서(릴리스는 자체 서명 인증서), 없으면 로컬 실행용 임시 서명.
+# 같은 인증서로 서명해야 macOS가 업데이트 뒤에도 같은 앱으로 보고 폴더 권한을 다시 묻지 않는다.
+sign=(--force --sign "${SIGN_IDENTITY:--}")
+[[ -n "${SIGN_KEYCHAIN:-}" ]] && sign+=(--keychain "$SIGN_KEYCHAIN")
+codesign "${sign[@]}" "$app" >/dev/null
 echo "$PWD/$app"

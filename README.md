@@ -42,8 +42,12 @@ scripts/release.sh 0.2.0       # Info.plist 버전을 바꿔 커밋하고 v0.2.0
 태그가 올라가면 GitHub Actions(`.github/workflows/release.yml`)가 테스트·빌드 후 zip을 Sparkle 키(저장소 암호 `SPARKLE_PRIVATE_KEY`)로 서명하고, zip과 `appcast.xml`을 Releases에 올립니다.
 서명 개인 키는 만든 Mac의 키체인(계정 `MacM`)에도 있습니다. 잃어버리면 기존 사용자에게 업데이트를 보낼 수 없으니 지우지 마세요.
 
+앱 서명은 자체 서명 인증서(‘MacM Self-Signed’, 저장소 암호 `MACM_SIGNING_P12`·`MACM_SIGNING_PASSWORD`)로 합니다.
+매번 같은 인증서로 서명하므로 macOS가 업데이트된 앱을 같은 앱으로 보고, 한 번 허용한 폴더 접근 권한을 다시 묻지 않습니다.
+로컬 빌드(`scripts/bundle.sh`)는 임시 서명이라 릴리스 앱과 권한을 따로 받습니다.
+
 ## 현재 상태
 
 1단계(두 패널 탐색)와 2단계(복사·이동·이름 변경·새 폴더·휴지통·영구 삭제, 충돌 처리, 작업 대기열)까지 구현했습니다.
 고도화(글자 크기, 경로 표시, 메뉴, Finder 연동, 검색·미리보기)와 Sparkle 자동 업데이트까지 넣었습니다.
-Apple Developer ID 서명·공증은 아직 없고 임시 서명만 합니다.
+Apple Developer ID 서명·공증은 아직 없고 자체 서명 인증서로 서명합니다.

@@ -28,8 +28,28 @@ jobs:
       - name: 테스트
         run: swift test
 
+      # 자체 서명 인증서로 서명한다. 매번 같은 인증서라 macOS가 업데이트 뒤에도 같은 앱으로 보고 권한을 유지한다.
+      - name: 서명 인증서 준비
+        env:
+          P12: ${{ secrets.MACM_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MACM_SIGNING_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 16)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/macm.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/macm.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          rm "$RUNNER_TEMP/macm.p12"
+          echo "SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "SIGN_IDENTITY=$(security find-identity -p codesigning "$keychain" | awk '/MacM Self-Signed/ {print $2; exit}')" >> "$GITHUB_ENV"
+
       - name: 빌드
-        run: scripts/bundle.sh release
+        run: |
+          scripts/bundle.sh release
+          codesign -dr - build/MacM.app 2>&1 | grep "certificate leaf"
 
       - name: 압축과 서명
         env:
