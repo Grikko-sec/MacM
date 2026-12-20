@@ -3,6 +3,11 @@ import MacMCore
 import Observation
 import UserNotifications
 
+/// 두 패널을 놓는 방식. 좌우(가로)나 위아래(세로).
+enum PanelLayout: String {
+    case sideBySide, stacked
+}
+
 enum Side {
     case left, right
     var other: Side { self == .left ? .right : .left }
@@ -288,6 +293,15 @@ final class Workspace {
     /// 이름·필터·시트에서 글자를 입력하는 중. 이때는 ⌘⌫ 같은 파일 명령 메뉴를 꺼서 글자 편집 키로 쓰게 한다.
     var isEditingText = false
     var commandsEnabled: Bool { dialog == nil && !isEditingText }
+
+    /// 왼쪽 사이드바(즐겨찾기·볼륨).
+    var showsSidebar = UserDefaults.standard.object(forKey: "showsSidebar") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsSidebar, forKey: "showsSidebar") }
+    }
+
+    var layout = PanelLayout(rawValue: UserDefaults.standard.string(forKey: "panelLayout") ?? "") ?? .sideBySide {
+        didSet { UserDefaults.standard.set(layout.rawValue, forKey: "panelLayout") }
+    }
 
     static let fontRange: ClosedRange<Double> = 12...20
     static let defaultFontSize: Double = 15
@@ -597,7 +611,25 @@ final class FavoritesStore {
     func toggle(_ folder: URL) -> Bool {
         let added = !contains(folder)
         if added { folders.append(folder) } else { folders.removeAll { $0.path == folder.path } }
-        UserDefaults.standard.set(folders.compactMap { try? $0.bookmarkData() }, forKey: key)
+        save()
         return added
+    }
+
+    /// 사이드바에 끌어다 놓은 폴더를 그 자리에 넣는다. 이미 있으면 그 자리로 옮긴다.
+    func insert(_ folder: URL, at index: Int) {
+        let position = folders.firstIndex { $0.path == folder.path }
+        if let position { folders.remove(at: position) }
+        let target = position.map { $0 < index ? index - 1 : index } ?? index
+        folders.insert(folder, at: min(max(target, 0), folders.count))
+        save()
+    }
+
+    func move(from source: IndexSet, to destination: Int) {
+        folders.move(fromOffsets: source, toOffset: destination)
+        save()
+    }
+
+    private func save() {
+        UserDefaults.standard.set(folders.compactMap { try? $0.bookmarkData() }, forKey: key)
     }
 }

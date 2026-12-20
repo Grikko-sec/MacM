@@ -5,19 +5,65 @@ struct ContentView: View {
     let workspace: Workspace
 
     var body: some View {
+        HSplitView {
+            if workspace.showsSidebar {
+                Sidebar(workspace: workspace)
+                    .frame(minWidth: 150, idealWidth: 190, maxWidth: 320)
+            }
+            panels
+        }
+        .navigationTitle(workspace.active.displayName)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    workspace.showsSidebar.toggle()
+                } label: {
+                    Label("사이드바", systemImage: "sidebar.left")
+                }
+                .help("즐겨찾기 사이드바 보기/가리기 (⌃⌘S)")
+            }
+            ToolbarItemGroup(placement: .navigation) {
+                navigationButtons
+            }
+            ToolbarItem(placement: .primaryAction) {
+                LayoutPicker(workspace: workspace)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                if !workspace.queue.entries.isEmpty {
+                    QueueButton(queue: workspace.queue)
+                }
+            }
+        }
+        .sheet(item: Bindable(workspace).dialog) { dialog in
+            DialogView(dialog: dialog, workspace: workspace)
+        }
+    }
+
+    private var panels: some View {
         VStack(spacing: 0) {
-            HSplitView {
-                PanelHost(workspace: workspace, side: .left)
-                    .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
-                PanelHost(workspace: workspace, side: .right)
-                    .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+            switch workspace.layout {
+            case .sideBySide:
+                HSplitView {
+                    PanelHost(workspace: workspace, side: .left)
+                        .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                    PanelHost(workspace: workspace, side: .right)
+                        .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                }
+            case .stacked:
+                VSplitView {
+                    PanelHost(workspace: workspace, side: .left)
+                        .frame(maxWidth: .infinity, minHeight: 180, maxHeight: .infinity)
+                    PanelHost(workspace: workspace, side: .right)
+                        .frame(maxWidth: .infinity, minHeight: 180, maxHeight: .infinity)
+                }
             }
             Divider()
             StatusBar(workspace: workspace)
         }
-        .navigationTitle(workspace.active.displayName)
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
+    }
+
+    @ViewBuilder
+    private var navigationButtons: some View {
                 Button {
                     workspace.active.navigate(.back)
                 } label: {
@@ -33,16 +79,93 @@ struct ContentView: View {
                 }
                 .help("앞으로 (⌘])")
                 .disabled(workspace.active.state.forwardStack.isEmpty)
+    }
+}
+
+/// Finder처럼 늘 보이는 즐겨찾기와 볼륨. 누르면 활성 패널이 그 폴더로 간다.
+/// 폴더를 끌어다 놓으면 즐겨찾기에 넣고, 끌어서 순서를 바꾸고, 우클릭으로 뺀다.
+struct Sidebar: View {
+    let workspace: Workspace
+
+    var body: some View {
+        let current = workspace.active.state.folder.path
+        List {
+            Section("즐겨찾기") {
+                ForEach(workspace.favorites.folders, id: \.self) { folder in
+                    row(folder, name: FileManager.default.displayName(atPath: folder.path), current: current)
+                        .contextMenu {
+                            Button("왼쪽 패널에서 열기") { workspace.go(to: folder, side: .left) }
+                            Button("오른쪽 패널에서 열기") { workspace.go(to: folder, side: .right) }
+                            Divider()
+                            Button("즐겨찾기에서 빼기") { workspace.favorites.toggle(folder) }
+                        }
+                }
+                .onMove { workspace.favorites.move(from: $0, to: $1) }
+                .onInsert(of: [.fileURL]) { index, providers in
+                    for provider in providers {
+                        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                            guard let url, FileSystem.isDirectory(url.resolvingSymlinksInPath()) else { return }
+                            Task { @MainActor in workspace.favorites.insert(url, at: index) }
+                        }
+                    }
+                }
+                Button {
+                    workspace.favorites.toggle(workspace.active.state.folder)
+                } label: {
+                    Label(workspace.favorites.contains(workspace.active.state.folder) ? "현재 폴더 빼기" : "현재 폴더 추가",
+                          systemImage: workspace.favorites.contains(workspace.active.state.folder) ? "star.slash" : "plus")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
             }
-            ToolbarItem(placement: .primaryAction) {
-                if !workspace.queue.entries.isEmpty {
-                    QueueButton(queue: workspace.queue)
+            if !workspace.volumes.isEmpty {
+                Section("볼륨") {
+                    ForEach(workspace.volumes, id: \.self) { volume in
+                        let name = (try? volume.resourceValues(forKeys: [.volumeLocalizedNameKey]))?.volumeLocalizedName
+                            ?? volume.lastPathComponent
+                        row(volume, name: name, current: current)
+                    }
                 }
             }
         }
-        .sheet(item: Bindable(workspace).dialog) { dialog in
-            DialogView(dialog: dialog, workspace: workspace)
+        .listStyle(.sidebar)
+        .font(.system(size: max(12, workspace.fontSize - 2)))
+    }
+
+    private func row(_ folder: URL, name: String, current: String) -> some View {
+        Button {
+            workspace.go(to: folder)
+        } label: {
+            Label {
+                Text(name).lineLimit(1).truncationMode(.middle)
+            } icon: {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: folder.path))
+                    .resizable()
+                    .frame(width: 16, height: 16)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .padding(.vertical, 2)
+        .padding(.horizontal, 4)
+        .background(current == folder.path ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .help(folder.path)
+    }
+}
+
+/// 툴바의 패널 배치 버튼: 좌우(가로) · 위아래(세로).
+struct LayoutPicker: View {
+    let workspace: Workspace
+
+    var body: some View {
+        Picker("패널 배치", selection: Bindable(workspace).layout) {
+            Label("좌우로 놓기", systemImage: "rectangle.split.2x1").tag(PanelLayout.sideBySide)
+            Label("위아래로 놓기", systemImage: "rectangle.split.1x2").tag(PanelLayout.stacked)
+        }
+        .pickerStyle(.segmented)
+        .labelStyle(.iconOnly)
+        .help("패널 배치: 좌우 또는 위아래")
     }
 }
 
