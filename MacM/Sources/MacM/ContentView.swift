@@ -71,11 +71,12 @@ struct StatusBar: View {
                 .lineLimit(1)
                 .layoutPriority(-1)
         }
-        .font(.system(size: 11))
+        .font(.system(size: max(11, workspace.fontSize - 3)))
         .monospacedDigit()
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
-        .frame(height: 24)
+        .frame(minHeight: 24)
+        .padding(.vertical, 2)
     }
 
     private var queueText: String? {
@@ -96,6 +97,7 @@ struct StatusBar: View {
 }
 
 struct SettingsView: View {
+    let workspace: Workspace
     @AppStorage(KeyMode.defaultsKey) private var mode: KeyMode = .mac
 
     var body: some View {
@@ -109,9 +111,22 @@ struct SettingsView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            LabeledContent("글자 크기:") {
+                HStack {
+                    Slider(
+                        value: Bindable(workspace).fontSize, in: Workspace.fontRange, step: 1,
+                        label: { EmptyView() },
+                        minimumValueLabel: { Text("가").font(.system(size: 11)) },
+                        maximumValueLabel: { Text("가").font(.system(size: 18)) })
+                    Text("\(Int(workspace.fontSize))pt").monospacedDigit().frame(width: 40, alignment: .trailing)
+                }
+            }
+            Text("보기 메뉴의 ⌘+ / ⌘− / ⌘0으로도 바꿀 수 있습니다. 행 높이와 아이콘도 함께 바뀝니다.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
     }
 
     private var description: String {

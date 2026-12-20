@@ -1,5 +1,9 @@
 import Foundation
 
+public enum SortKey: String, Sendable, CaseIterable {
+    case name, size, modified
+}
+
 /// 목록 한 행. id는 끝 슬래시를 뺀 경로라 같은 폴더를 가리키는 URL끼리 항상 같다.
 public struct FileItem: Identifiable, Hashable, Sendable {
     public let id: String
@@ -29,9 +33,24 @@ public struct FileItem: Identifiable, Hashable, Sendable {
         self.modified = modified
     }
 
-    /// 폴더 먼저, 그다음 Finder와 같은 이름 순서.
-    public static func displayOrder(_ a: FileItem, _ b: FileItem) -> Bool {
-        if a.isFolder != b.isFolder { return a.isFolder }
-        return a.name.localizedStandardCompare(b.name) == .orderedAscending
+    /// 폴더는 항상 먼저. 같은 값이면 Finder와 같은 이름 순서로 정한다.
+    public static func order(by key: SortKey, ascending: Bool) -> @Sendable (FileItem, FileItem) -> Bool {
+        { a, b in
+            if a.isFolder != b.isFolder { return a.isFolder }
+            let byName = a.name.localizedStandardCompare(b.name)
+            let result: ComparisonResult
+            switch key {
+            case .name:
+                result = byName
+            case .size:
+                let (sa, sb) = (a.size ?? -1, b.size ?? -1)
+                result = sa == sb ? byName : (sa < sb ? .orderedAscending : .orderedDescending)
+            case .modified:
+                let (da, db) = (a.modified ?? .distantPast, b.modified ?? .distantPast)
+                result = da == db ? byName : (da < db ? .orderedAscending : .orderedDescending)
+            }
+            if result == .orderedSame { return false }
+            return (result == .orderedAscending) == ascending
+        }
     }
 }

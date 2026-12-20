@@ -97,6 +97,12 @@ private func loaded(_ items: [FileItem], at path: String = "/root") -> PanelStat
         #expect(state.visible.count == 2)
     }
 
+    @Test func 경로로_이동하면서_항목을_선택한다() {
+        var state = loaded([dir("/root/a")])
+        state.complete(state.begin(.open, to: folder("/root/a"), select: "/root/a/y")!, items: [file("/root/a/x"), file("/root/a/y")])
+        #expect(state.cursor == "/root/a/y")
+    }
+
     @Test func 루트에는_상위가_없다() {
         var state = PanelState(folder: folder("/"))
         let parent = state.begin(.parent)

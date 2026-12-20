@@ -18,6 +18,10 @@ struct DialogView: View {
             CrossVolumeSheet(draft: draft, onCancel: cancel) { workspace.confirm(draft.with(kind: .copy)) }
         case .deleteConfirm(let draft):
             DeleteSheet(draft: draft, onCancel: cancel) { workspace.enqueue(draft) }
+        case .search(let side):
+            SearchSheet(workspace: workspace, side: side)
+        case .goToPath(let side):
+            GoToPathSheet(workspace: workspace, side: side)
         }
     }
 
@@ -303,5 +307,174 @@ private struct QueueRow: View {
         }
         if !p.currentName.isEmpty { text += " · \(p.currentName)" }
         return text
+    }
+}
+
+// MARK: - 하위 폴더 검색
+
+@MainActor @Observable
+final class SearchModel {
+    var results: [FileItem] = []
+    var isRunning = false
+    var hitLimit = false
+    private var flag: CancellationFlag?
+    static let limit = 2000
+
+    func start(in root: URL, query: String, includeHidden: Bool) {
+        flag?.cancel()
+        let flag = CancellationFlag()
+        self.flag = flag
+        results = []
+        hitLimit = false
+        isRunning = true
+        let limit = Self.limit
+        let deliver: @Sendable ([FileItem]) -> Void = { [weak self] batch in
+            Task { @MainActor in
+                if self?.flag === flag { self?.results += batch }
+            }
+        }
+        Task {
+            let limited = await Task.detached(priority: .userInitiated) {
+                RecursiveSearch.run(in: root, query: query, includeHidden: includeHidden, limit: limit, cancel: flag, found: deliver)
+            }.value
+            guard self.flag === flag else { return }
+            hitLimit = limited
+            isRunning = false
+        }
+    }
+
+    func cancel() {
+        flag?.cancel()
+        isRunning = false
+    }
+}
+
+/// ⌘⇧F: 현재 폴더 아래에서 이름으로 찾는다. 명시적으로 시작하고 결과를 나눠 보여 준다.
+struct SearchSheet: View {
+    let workspace: Workspace
+    let side: Side
+    @State private var query = ""
+    @State private var model = SearchModel()
+    @State private var selection: FileItem.ID?
+
+    private var root: URL { workspace.panel(side).state.folder }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("‘\(FileManager.default.displayName(atPath: root.path))’ 아래에서 이름 검색").font(.headline)
+            HStack {
+                TextField("찾을 이름 (Return으로 검색)", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(start)
+                if model.isRunning {
+                    ProgressView().controlSize(.small)
+                    Button("중지") { model.cancel() }
+                } else {
+                    Button("검색", action: start).disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            List(model.results, selection: $selection) { item in
+                HStack {
+                    Image(nsImage: IconCache.icon(for: item)).resizable().frame(width: 18, height: 18)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.name).lineLimit(1).truncationMode(.middle)
+                        Text(relativeFolder(of: item)).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.head)
+                    }
+                }
+            }
+            .contextMenu(forSelectionType: FileItem.ID.self) { _ in
+            } primaryAction: { ids in
+                open(ids.first)
+            }
+            .frame(minHeight: 320)
+            HStack {
+                Text(status).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+                Button("닫기") { close() }.keyboardShortcut(.cancelAction)
+                Button("위치로 이동") { open(selection) }.disabled(selection == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 620)
+        .onDisappear { model.cancel() }
+    }
+
+    private var status: String {
+        if model.isRunning { return "찾는 중… \(model.results.count)개" }
+        if model.hitLimit { return "\(SearchModel.limit)개에서 멈췄습니다. 검색어를 더 구체적으로 입력하세요." }
+        return query.isEmpty ? "앱 번들 내부와 링크된 폴더는 찾지 않습니다." : "\(model.results.count)개 찾음 · 더블클릭하거나 Return으로 위치로 이동"
+    }
+
+    private func start() {
+        selection = nil
+        model.start(in: root, query: query, includeHidden: workspace.panel(side).state.showHidden)
+    }
+
+    private func relativeFolder(of item: FileItem) -> String {
+        let parent = item.url.deletingLastPathComponent().path
+        let base = root.path
+        if parent == base { return "./" }
+        return parent.hasPrefix(base + "/") ? "./" + parent.dropFirst(base.count + 1) : parent
+    }
+
+    private func open(_ id: FileItem.ID?) {
+        guard let id, let item = model.results.first(where: { $0.id == id }) else { return }
+        close()
+        workspace.go(to: item.url.deletingLastPathComponent(), select: item.id, side: side)
+    }
+
+    private func close() {
+        model.cancel()
+        workspace.dialog = nil
+    }
+}
+
+// MARK: - 경로로 이동
+
+/// ⌘⇧G: 경로를 입력해 이동한다. 파일 경로면 그 폴더로 가서 파일을 선택한다.
+struct GoToPathSheet: View {
+    let workspace: Workspace
+    let side: Side
+    @State private var text = ""
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("경로로 이동").font(.headline)
+            TextField("/경로 또는 ~/폴더", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 14, design: .monospaced))
+            if let error {
+                Text(error).font(.callout).foregroundStyle(.red)
+            } else {
+                Text("~ 는 홈 폴더, 상대 경로는 현재 폴더 기준입니다.").font(.callout).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("취소") { workspace.dialog = nil }.keyboardShortcut(.cancelAction)
+                Button("이동", action: go).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .onAppear { text = workspace.panel(side).state.folder.path }
+    }
+
+    private func go() {
+        let current = workspace.panel(side).state.folder
+        guard let url = PathInput.resolve(text, relativeTo: current) else {
+            error = "경로를 입력하세요."
+            return
+        }
+        if FileSystem.isDirectory(url.resolvingSymlinksInPath()) {
+            workspace.dialog = nil
+            workspace.go(to: url, side: side)
+        } else if FileSystem.exists(url) {
+            workspace.dialog = nil
+            workspace.go(to: url.deletingLastPathComponent(), select: url.path, side: side)
+        } else {
+            error = "‘\(url.path)’을(를) 찾을 수 없습니다."
+        }
     }
 }

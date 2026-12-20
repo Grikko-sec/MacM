@@ -1,14 +1,18 @@
 import AppKit
 import MacMCore
+import QuickLookUI
+import SwiftUI
 import UniformTypeIdentifiers
 
-/// 패널 하나: 경로 막대, 필터 칸, 파일 목록. 시스템 컨트롤과 의미 기반 색만 쓴다.
+/// 패널 하나: 경로 막대와 전체 경로, 필터 칸, 파일 목록. 시스템 컨트롤과 의미 기반 색만 쓴다.
 final class PanelView: NSView {
     private let workspace: Workspace
     private let side: Side
     private var panel: PanelModel { workspace.panel(side) }
 
     private let pathControl = NSPathControl()
+    private let favoriteButton = NSButton()
+    private let pathLabel = NSTextField(wrappingLabelWithString: "")
     private let searchField = NSSearchField()
     private let scrollView = NSScrollView()
     private let table = FileTableView()
@@ -20,12 +24,17 @@ final class PanelView: NSView {
     private var shownItems: [FileItem] = []
     private var shownMarks: Set<FileItem.ID> = []
     private var shownCursor: FileItem.ID?
+    private var shownFontSize: Double = 0
     private var wasActive: Bool?
     private var isSyncingSelection = false
+    private var isSyncingSort = false
     /// 목록 안에서 이름을 바꾸는 중인 항목과 그 칸.
     private var renaming: (item: FileItem, field: NSTextField)?
     /// 새 폴더를 만든 뒤 목록에 나타나면 바로 이름 변경을 시작할 항목.
     private var pendingRenameID: FileItem.ID?
+    /// Quick Look에 보여 줄 항목.
+    private var previewURLs: [URL] = []
+    private var folderPeek: NSPopover?
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -40,21 +49,39 @@ final class PanelView: NSView {
         self.side = side
         super.init(frame: .zero)
         setUp()
+        workspace.handlers[side] = { [weak self] in self?.handle($0) ?? false }
         observe()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    private var fontSize: CGFloat { CGFloat(workspace.fontSize) }
+
     // MARK: 구성
 
     private func setUp() {
         pathControl.pathStyle = .standard
-        pathControl.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        pathControl.controlSize = .small
         pathControl.refusesFirstResponder = true
         pathControl.target = self
         pathControl.action = #selector(pathClicked)
+        pathControl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        favoriteButton.bezelStyle = .accessoryBarAction
+        favoriteButton.isBordered = false
+        favoriteButton.image = NSImage(systemSymbolName: "star", accessibilityDescription: "즐겨찾기")
+        favoriteButton.refusesFirstResponder = true
+        favoriteButton.target = self
+        favoriteButton.action = #selector(showFavorites)
+        favoriteButton.toolTip = "즐겨찾기"
+
+        // 하단 전체 경로: 커서가 있는 항목의 경로를 줄여 쓰지 않고 줄을 바꿔 끝까지 보여 준다. 드래그해 복사할 수 있다.
+        pathLabel.isSelectable = true
+        pathLabel.textColor = .secondaryLabelColor
+        pathLabel.lineBreakMode = .byCharWrapping
+        pathLabel.maximumNumberOfLines = 0
+        pathLabel.refusesFirstResponder = true
+        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         searchField.placeholderString = "현재 목록 필터"
         searchField.sendsSearchStringImmediately = true
@@ -62,26 +89,25 @@ final class PanelView: NSView {
         searchField.isHidden = true
 
         markColumn.title = ""
-        markColumn.width = 22
-        markColumn.minWidth = 22
-        markColumn.maxWidth = 22
         markColumn.resizingMask = []
         nameColumn.title = "이름"
-        nameColumn.minWidth = 140
+        nameColumn.minWidth = 160
         nameColumn.resizingMask = .autoresizingMask
+        nameColumn.sortDescriptorPrototype = NSSortDescriptor(key: SortKey.name.rawValue, ascending: true)
         sizeColumn.title = "크기"
-        sizeColumn.width = 80
+        sizeColumn.width = 90
         sizeColumn.minWidth = 60
         sizeColumn.resizingMask = .userResizingMask
         sizeColumn.headerCell.alignment = .right
+        sizeColumn.sortDescriptorPrototype = NSSortDescriptor(key: SortKey.size.rawValue, ascending: false)
         dateColumn.title = "수정일"
-        dateColumn.width = 150
+        dateColumn.width = 170
         dateColumn.minWidth = 100
         dateColumn.resizingMask = .userResizingMask
+        dateColumn.sortDescriptorPrototype = NSSortDescriptor(key: SortKey.modified.rawValue, ascending: false)
         [markColumn, nameColumn, sizeColumn, dateColumn].forEach(table.addTableColumn)
 
         table.style = .inset
-        table.rowHeight = 26
         table.usesAlternatingRowBackgroundColors = true
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.allowsMultipleSelection = false
@@ -93,25 +119,40 @@ final class PanelView: NSView {
         table.doubleAction = #selector(doubleClicked)
         table.setAccessibilityLabel(side == .left ? "왼쪽 패널" : "오른쪽 패널")
         table.onCommand = { [weak self] in self?.handle($0) ?? false }
-        table.onFocus = { [weak self] in self?.activate() }
+        table.onFocus = { [weak self] in
+            self?.activate()
+            self?.workspace.isEditingText = false
+        }
+        table.onCopy = { [weak self] in self.map { $0.workspace.copyToPasteboard(from: $0.side) } ?? false }
+        table.onPaste = { [weak self] in self.map { $0.workspace.paste(into: $0.side, move: false) } }
+        table.onSelectAll = { [weak self] in self?.panel.markAllVisible() }
+        let menu = NSMenu()
+        menu.delegate = self
+        table.menu = menu
 
         scrollView.documentView = table
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
 
-        let stack = NSStackView(views: [pathControl, searchField, scrollView])
+        let pathRow = NSStackView(views: [pathControl, favoriteButton])
+        pathRow.orientation = .horizontal
+        pathRow.spacing = 4
+
+        let stack = NSStackView(views: [pathRow, searchField, scrollView, pathLabel])
         stack.orientation = .vertical
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            pathControl.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 12),
-            pathControl.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -12),
+            pathRow.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 12),
+            pathRow.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -10),
+            pathLabel.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 14),
+            pathLabel.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -12),
             searchField.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 10),
             searchField.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -10),
             scrollView.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
@@ -122,8 +163,9 @@ final class PanelView: NSView {
     override func layout() {
         super.layout()
         // 좁아지면 수정일을 먼저 숨긴다.
-        let hideDate = bounds.width < 460
+        let hideDate = bounds.width < 300 + fontSize * 16
         if dateColumn.isHidden != hideDate { dateColumn.isHidden = hideDate }
+        pathLabel.preferredMaxLayoutWidth = max(0, bounds.width - 26)
     }
 
     override func viewDidMoveToWindow() {
@@ -142,12 +184,42 @@ final class PanelView: NSView {
         }
     }
 
+    private func applyFontSize() {
+        let size = fontSize
+        guard Double(size) != shownFontSize else { return }
+        shownFontSize = Double(size)
+        table.rowHeight = (size * 1.75).rounded()
+        markColumn.width = size + 8
+        markColumn.minWidth = size + 8
+        markColumn.maxWidth = size + 8
+        pathControl.font = .systemFont(ofSize: size - 2)
+        pathLabel.font = .systemFont(ofSize: size - 2)
+        searchField.font = .systemFont(ofSize: size - 1)
+        shownItems = []  // 셀을 새 크기로 다시 만든다.
+        needsLayout = true
+    }
+
     private func render() {
         let state = panel.state
         let isActive = workspace.activeSide == side
         let filterVisible = panel.isFilterVisible
+        applyFontSize()
 
         if pathControl.url?.path != state.folder.path { pathControl.url = state.folder }
+        let fullPath = state.cursorItem?.url.path ?? state.folder.path
+        if pathLabel.stringValue != fullPath { pathLabel.stringValue = fullPath }
+        let isFavorite = workspace.favorites.contains(state.folder)
+        favoriteButton.image = NSImage(
+            systemSymbolName: isFavorite ? "star.fill" : "star",
+            accessibilityDescription: isFavorite ? "즐겨찾기에 있음" : "즐겨찾기")
+        favoriteButton.contentTintColor = isFavorite ? .systemYellow : .secondaryLabelColor
+
+        let sort = [NSSortDescriptor(key: state.sortKey.rawValue, ascending: state.ascending)]
+        if table.sortDescriptors != sort {
+            isSyncingSort = true
+            table.sortDescriptors = sort
+            isSyncingSort = false
+        }
 
         markColumn.isHidden = state.marked.isEmpty
         if renaming == nil, state.visible != shownItems {
@@ -162,11 +234,13 @@ final class PanelView: NSView {
                 forRowIndexes: IndexSet(integersIn: 0..<shownItems.count),
                 columnIndexes: IndexSet(integer: table.column(withIdentifier: markColumn.identifier)))
         }
+        let cursorChanged = state.cursor != shownCursor
         syncSelection(to: state.cursor)
         if let id = pendingRenameID, id == state.cursor, shownItems.contains(where: { $0.id == id }) {
             pendingRenameID = nil
             startRename()
         }
+        if cursorChanged, isControllingPreview { reloadPreview() }
 
         let showSearch = filterVisible || !state.filter.isEmpty
         if searchField.isHidden == showSearch { searchField.isHidden = !showSearch }
@@ -223,9 +297,17 @@ final class PanelView: NSView {
         case .deletePermanently: workspace.request(.deletePermanently, from: side)
         case .rename: startRename()
         case .newFolder: createFolder()
-        case .preview, .recursiveSearch, .goToPath:
-            NSSound.beep()
-            workspace.show("미리보기·하위 폴더 검색·경로 입력은 다음 단계에서 추가됩니다.")
+        case .preview: togglePreview()
+        case .recursiveSearch: workspace.dialog = .search(side)
+        case .goToPath: workspace.dialog = .goToPath(side)
+        case .pasteMove: workspace.paste(into: side, move: true)
+        case .copyPath: copyPaths()
+        case .revealInFinder:
+            let urls = panel.state.targets.map(\.url)
+            NSWorkspace.shared.activateFileViewerSelecting(urls.isEmpty ? [panel.state.folder] : urls)
+        case .addFavorite:
+            let added = workspace.favorites.toggle(panel.state.folder)
+            workspace.show(added ? "‘\(panel.displayName)’을(를) 즐겨찾기에 추가했습니다." : "‘\(panel.displayName)’을(를) 즐겨찾기에서 뺐습니다.")
         }
         return true
     }
@@ -240,6 +322,14 @@ final class PanelView: NSView {
         } else {
             NSWorkspace.shared.open(item.url)
         }
+    }
+
+    private func copyPaths() {
+        let paths = panel.state.targets.map(\.url.path)
+        let text = paths.isEmpty ? panel.state.folder.path : paths.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        workspace.show(paths.count > 1 ? "경로 \(paths.count)개를 복사했습니다." : "경로를 복사했습니다: \(text)")
     }
 
     // MARK: 이름 변경·새 폴더
@@ -258,6 +348,7 @@ final class PanelView: NSView {
         else { return }
         let name = item.url.lastPathComponent
         renaming = (item, field)
+        workspace.isEditingText = true
         field.stringValue = name
         field.isEditable = true
         field.drawsBackground = true
@@ -273,6 +364,7 @@ final class PanelView: NSView {
         guard let (item, field) = renaming else { return }
         let newName = field.stringValue
         renaming = nil
+        workspace.isEditingText = false
         if field.currentEditor() != nil { window?.makeFirstResponder(table) }
         field.isEditable = false
         field.drawsBackground = false
@@ -304,8 +396,107 @@ final class PanelView: NSView {
     private func showFilter() {
         panel.isFilterVisible = true
         searchField.isHidden = false
+        workspace.isEditingText = true
         window?.makeFirstResponder(searchField)
     }
+
+    // MARK: 즐겨찾기
+
+    @objc private func showFavorites() {
+        activate()
+        let menu = NSMenu()
+        for (index, folder) in workspace.favorites.folders.enumerated() {
+            let item = NSMenuItem(
+                title: FileManager.default.displayName(atPath: folder.path), action: #selector(openFavorite(_:)),
+                keyEquivalent: index < 9 ? "\(index + 1)" : "")
+            item.keyEquivalentModifierMask = .command
+            item.representedObject = folder
+            item.target = self
+            item.image = NSWorkspace.shared.icon(forFile: folder.path)
+            item.image?.size = NSSize(width: 16, height: 16)
+            item.toolTip = folder.path
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let isFavorite = workspace.favorites.contains(panel.state.folder)
+        let toggle = NSMenuItem(
+            title: isFavorite ? "현재 폴더를 즐겨찾기에서 빼기" : "현재 폴더를 즐겨찾기에 추가",
+            action: #selector(toggleFavorite), keyEquivalent: "t")
+        toggle.keyEquivalentModifierMask = [.command, .control]
+        toggle.target = self
+        menu.addItem(toggle)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: favoriteButton.bounds.maxY + 4), in: favoriteButton)
+    }
+
+    @objc private func openFavorite(_ sender: NSMenuItem) {
+        guard let folder = sender.representedObject as? URL else { return }
+        panel.navigate(.open, to: folder)
+    }
+
+    @objc private func toggleFavorite() { _ = handle(.addFavorite) }
+
+    // MARK: 미리보기
+
+    private var isControllingPreview: Bool {
+        QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible
+            && (QLPreviewPanel.shared().dataSource as AnyObject?) === self
+    }
+
+    /// Space(클래식 V)·⌘Y: 파일은 Quick Look, 폴더는 직계 항목 목록을 보여 준다. 다시 누르면 닫는다.
+    private func togglePreview() {
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
+            QLPreviewPanel.shared().orderOut(nil)
+            return
+        }
+        if let peek = folderPeek, peek.isShown {
+            peek.close()
+            return
+        }
+        guard let item = panel.state.cursorItem else {
+            NSSound.beep()
+            return
+        }
+        if panel.state.marked.isEmpty, item.isFolder {
+            showFolderPeek(item)
+        } else {
+            QLPreviewPanel.shared().makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func reloadPreview() {
+        previewURLs = panel.state.targets.filter { !$0.isFolder }.map(\.url)
+        QLPreviewPanel.shared().reloadData()
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    // Quick Look이 메인 스레드에서 부른다.
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            panel.dataSource = self
+            panel.delegate = self
+            previewURLs = self.panel.state.targets.filter { !$0.isFolder }.map(\.url)
+        }
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            panel.dataSource = nil
+            panel.delegate = nil
+        }
+    }
+
+    private func showFolderPeek(_ item: FileItem) {
+        guard let row = shownItems.firstIndex(where: { $0.id == item.id }) else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(
+            rootView: FolderPeekView(folder: item.url, showHidden: panel.state.showHidden, fontSize: workspace.fontSize))
+        popover.show(relativeTo: table.rect(ofRow: row), of: table, preferredEdge: .maxX)
+        folderPeek = popover
+    }
+
+    // MARK: 마우스
 
     @objc private func pathClicked() {
         guard let url = pathControl.clickedPathItem?.url, url.path != panel.state.folder.path else { return }
@@ -317,6 +508,14 @@ final class PanelView: NSView {
         guard table.clickedRow >= 0 else { return }
         openCursorItem()
     }
+
+    @objc private func contextCommand(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let command = Command(rawValue: raw) else { return }
+        _ = handle(command)
+    }
+
+    @objc private func contextCopy() { _ = workspace.copyToPasteboard(from: side) }
+    @objc private func contextPaste() { workspace.paste(into: side, move: false) }
 }
 
 // MARK: - 목록
@@ -327,18 +526,21 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let tableColumn, row < shownItems.count else { return nil }
         let item = shownItems[row]
+        let size = fontSize
         switch tableColumn.identifier {
         case markColumn.identifier:
-            let cell = makeCell("mark", text: false, image: 14)
+            let cell = makeCell("mark", text: false, image: size)
             let isMarked = shownMarks.contains(item.id)
             cell.imageView?.image = isMarked ? Self.markImage : nil
             cell.setAccessibilityLabel(isMarked ? "표시됨" : nil)
             return cell
         case nameColumn.identifier:
-            let cell = makeCell("name", text: true, image: 16)
+            let cell = makeCell("name", text: true, image: size + 3)
             cell.textField?.stringValue = item.name
+            cell.textField?.font = .systemFont(ofSize: size)
             cell.textField?.lineBreakMode = .byTruncatingMiddle  // 확장자가 남도록 가운데를 줄인다
             cell.imageView?.image = IconCache.icon(for: item)
+            cell.toolTip = item.url.path
             return cell
         case sizeColumn.identifier:
             let cell = makeCell("size", text: true, image: nil)
@@ -347,13 +549,13 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
             } ?? "--"
             cell.textField?.alignment = .right
             cell.textField?.textColor = .secondaryLabelColor
-            cell.textField?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            cell.textField?.font = .monospacedDigitSystemFont(ofSize: size - 1, weight: .regular)
             return cell
         case dateColumn.identifier:
             let cell = makeCell("date", text: true, image: nil)
             cell.textField?.stringValue = item.modified.map(Self.dateFormatter.string(from:)) ?? "--"
             cell.textField?.textColor = .secondaryLabelColor
-            cell.textField?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            cell.textField?.font = .monospacedDigitSystemFont(ofSize: size - 1, weight: .regular)
             return cell
         default:
             return nil
@@ -366,12 +568,20 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
         panel.setCursor(shownItems[row].id)
     }
 
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard !isSyncingSort, let first = table.sortDescriptors.first,
+            let key = first.key.flatMap(SortKey.init(rawValue:))
+        else { return }
+        panel.setSort(key, ascending: first.ascending)
+    }
+
     private static let markImage: NSImage? = NSImage(
         systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "표시됨"
     )?.withSymbolConfiguration(.init(paletteColors: [.white, .controlAccentColor]))
 
+    /// 셀 식별자에 글자 크기를 넣어, 크기를 바꾸면 새 크기의 셀을 만든다.
     private func makeCell(_ id: String, text: Bool, image: CGFloat?) -> NSTableCellView {
-        let identifier = NSUserInterfaceItemIdentifier(id)
+        let identifier = NSUserInterfaceItemIdentifier("\(id)-\(Int(fontSize))")
         if let reused = table.makeView(withIdentifier: identifier, owner: nil) as? NSTableCellView { return reused }
 
         let cell = NSTableCellView()
@@ -412,10 +622,75 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
+// MARK: - 우클릭 메뉴
+
+extension PanelView: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        activate()
+        let row = table.clickedRow
+        // 표시되지 않은 행을 누르면 그 행으로 커서를 옮긴다(Finder와 같다).
+        if row >= 0, row < shownItems.count, !shownMarks.contains(shownItems[row].id) {
+            panel.setCursor(shownItems[row].id)
+        }
+        func add(_ title: String, _ command: Command) {
+            let item = NSMenuItem(title: title, action: #selector(contextCommand(_:)), keyEquivalent: "")
+            item.representedObject = command.rawValue
+            item.target = self
+            menu.addItem(item)
+        }
+        if row >= 0 {
+            add("열기", .enter)
+            add("미리보기", .preview)
+            add("Finder에서 보기", .revealInFinder)
+            add("경로 복사", .copyPath)
+            menu.addItem(.separator())
+            add("이름 변경", .rename)
+            add("반대편에 복사…", .copy)
+            add("반대편으로 이동…", .move)
+            let copy = NSMenuItem(title: "클립보드에 복사", action: #selector(contextCopy), keyEquivalent: "")
+            copy.target = self
+            menu.addItem(copy)
+            menu.addItem(.separator())
+            add("휴지통으로 이동", .trash)
+            add("영구 삭제…", .deletePermanently)
+        } else {
+            add("새로운 폴더", .newFolder)
+            let paste = NSMenuItem(title: "붙여넣기", action: #selector(contextPaste), keyEquivalent: "")
+            paste.target = self
+            paste.isEnabled = !Workspace.pasteboardFiles.isEmpty
+            menu.autoenablesItems = false
+            menu.addItem(paste)
+            add("Finder에서 보기", .revealInFinder)
+            add("경로 복사", .copyPath)
+        }
+    }
+}
+
+// MARK: - Quick Look
+
+extension PanelView: @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURLs.count }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        previewURLs[index] as NSURL
+    }
+
+    /// 미리보기가 떠 있는 동안에도 화살표·표시 키는 목록이 받는다.
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard event.type == .keyDown else { return false }
+        table.keyDown(with: event)
+        return true
+    }
+}
+
 // MARK: - 필터 칸
 
 extension PanelView: NSSearchFieldDelegate {
-    func controlTextDidBeginEditing(_ obj: Notification) { activate() }
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        activate()
+        workspace.isEditingText = true
+    }
 
     func controlTextDidChange(_ obj: Notification) {
         guard obj.object as AnyObject? === searchField else { return }
@@ -428,6 +703,7 @@ extension PanelView: NSSearchFieldDelegate {
             finishRename(commit: true)
             return
         }
+        workspace.isEditingText = false
         if searchField.stringValue.isEmpty { panel.isFilterVisible = false }
     }
 
@@ -459,6 +735,67 @@ extension PanelView: NSSearchFieldDelegate {
             return true
         default:
             return false
+        }
+    }
+}
+
+// MARK: - 폴더 미리보기
+
+/// 폴더의 직계 항목을 최대 50개까지 보여 준다. 하위 폴더 용량은 계산하지 않는다.
+struct FolderPeekView: View {
+    let folder: URL
+    let showHidden: Bool
+    let fontSize: Double
+    @State private var items: [FileItem]?
+    @State private var total = 0
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(FileManager.default.displayName(atPath: folder.path), systemImage: "folder")
+                .font(.system(size: fontSize, weight: .semibold))
+            if let error {
+                Text(error).foregroundStyle(.secondary)
+            } else if let items {
+                if items.isEmpty {
+                    Text("비어 있음").foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(items) { item in
+                                HStack {
+                                    Image(nsImage: IconCache.icon(for: item))
+                                        .resizable()
+                                        .frame(width: fontSize + 2, height: fontSize + 2)
+                                    Text(item.name).lineLimit(1).truncationMode(.middle)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 360)
+                }
+                if total > items.count {
+                    Text("외 \(total - items.count)개").foregroundStyle(.secondary)
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .font(.system(size: fontSize - 1))
+        .padding(14)
+        .frame(width: 320)
+        .task {
+            let folder = folder
+            let result = await Task.detached { Result(catching: { try DirectoryReader.read(folder) }) }.value
+            switch result {
+            case .success(let all):
+                let visible = all.filter { showHidden || !$0.isHidden }.sorted(by: FileItem.order(by: .name, ascending: true))
+                total = visible.count
+                items = Array(visible.prefix(50))
+            case .failure(let failure):
+                error = failure.localizedDescription
+            }
         }
     }
 }

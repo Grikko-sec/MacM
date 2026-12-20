@@ -5,6 +5,28 @@ import MacMCore
 final class FileTableView: NSTableView {
     var onCommand: ((Command) -> Bool)?
     var onFocus: (() -> Void)?
+    var onCopy: (() -> Bool)?
+    var onPaste: (() -> Void)?
+    var onSelectAll: (() -> Void)?
+
+    // 편집 메뉴의 표준 명령(⌘C·⌘V·⌘A). 글자 칸에 포커스가 있으면 그 칸이 먼저 받으므로 글자 복사와 겹치지 않는다.
+    @objc func copy(_ sender: Any?) {
+        if onCopy?() != true { NSSound.beep() }
+    }
+
+    @objc func paste(_ sender: Any?) {
+        onPaste?()
+    }
+
+    override func selectAll(_ sender: Any?) {
+        onSelectAll?()
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)) { return !Workspace.pasteboardFiles.isEmpty }
+        if item.action == #selector(copy(_:)) || item.action == #selector(selectAll(_:)) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
 
     private func command(for event: NSEvent) -> Command? {
         KeyMap.command(keyCode: event.keyCode, modifiers: KeyModifiers(event.modifierFlags), mode: KeyMode.current)

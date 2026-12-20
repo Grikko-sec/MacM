@@ -22,6 +22,8 @@ public struct PanelState: Sendable {
     public private(set) var marked: Set<FileItem.ID> = []
     public private(set) var filter = ""
     public private(set) var showHidden = false
+    public private(set) var sortKey: SortKey = .name
+    public private(set) var ascending = true
     public private(set) var backStack: [URL] = []
     public private(set) var forwardStack: [URL] = []
     public private(set) var pending: Request?
@@ -85,7 +87,7 @@ public struct PanelState: Sendable {
     public mutating func complete(_ request: Request, items newItems: [FileItem]) -> Bool {
         guard pending == request else { return false }
         pending = nil
-        let sorted = newItems.sorted(by: FileItem.displayOrder)
+        let sorted = newItems.sorted(by: FileItem.order(by: sortKey, ascending: ascending))
 
         if request.kind == .reload {
             // 같은 폴더 다시 읽기: 표시·필터·커서를 유지한다.
@@ -120,7 +122,7 @@ public struct PanelState: Sendable {
         marked = []  // 폴더를 바꾸면 표시를 초기화한다.
         filter = ""
         // 상위로 올라가면 방금 나온 폴더에, 그 밖에는 마지막으로 있던 항목에 커서를 둔다.
-        cursor = request.kind == .parent ? old.path : cursorMemory[request.folder.path]
+        cursor = request.select ?? (request.kind == .parent ? old.path : cursorMemory[request.folder.path])
         recomputeVisible(preferredIndex: 0)
         return true
     }
@@ -145,12 +147,24 @@ public struct PanelState: Sendable {
         if index + 1 < visible.count { self.cursor = visible[index + 1].id }
     }
 
+    /// 보이는 항목을 모두 표시한다(⌘A).
+    public mutating func markAllVisible() {
+        marked.formUnion(visible.map(\.id))
+    }
+
     public mutating func clearMarks() {
         marked = []
     }
 
     public mutating func setFilter(_ text: String) {
         filter = text
+        recomputeVisible(preferredIndex: 0)
+    }
+
+    public mutating func setSort(_ key: SortKey, ascending: Bool) {
+        sortKey = key
+        self.ascending = ascending
+        items.sort(by: FileItem.order(by: key, ascending: ascending))
         recomputeVisible(preferredIndex: 0)
     }
 

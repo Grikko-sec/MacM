@@ -11,9 +11,10 @@ struct MacMApp: App {
                 .frame(minWidth: 720, minHeight: 420)
         }
         .defaultSize(Self.defaultWindowSize)
+        .commands { AppCommands(workspace: workspace) }
 
         Settings {
-            SettingsView()
+            SettingsView(workspace: workspace)
         }
     }
 

@@ -8,6 +8,7 @@ public enum Command: String, Sendable {
     case switchPanel, enter, parent, back, forward, toggleMark, preview
     case copy, move, rename, newFolder, trash, deletePermanently
     case refresh, filter, recursiveSearch, goToPath, toggleHidden, escape
+    case copyPath, pasteMove, revealInFinder, addFavorite
 }
 
 public struct KeyModifiers: OptionSet, Hashable, Sendable {
@@ -23,6 +24,7 @@ public struct KeyModifiers: OptionSet, Hashable, Sendable {
 public enum KeyCode {
     public static let f: UInt16 = 3
     public static let g: UInt16 = 5
+    public static let y: UInt16 = 16
     public static let c: UInt16 = 8
     public static let v: UInt16 = 9
     public static let r: UInt16 = 15
@@ -68,6 +70,10 @@ public enum KeyMap {
         Chord(KeyCode.period, [.command, .shift]): .toggleHidden,
         Chord(KeyCode.leftBracket, .command): .back,
         Chord(KeyCode.rightBracket, .command): .forward,
+        Chord(KeyCode.c, [.command, .option]): .copyPath,
+        Chord(KeyCode.v, [.command, .option]): .pasteMove,
+        Chord(KeyCode.y, .command): .preview,
+        Chord(KeyCode.t, [.command, .control]): .addFavorite,
     ]
 
     private static let mac: [Chord: Command] = [
