@@ -10,7 +10,7 @@ public enum Command: String, Sendable {
     case refresh, filter, recursiveSearch, goToPath, toggleHidden, escape
     case copyPath, pasteMove, revealInFinder, addFavorite
     case calculateSizes, compare, batchRename, compress, extract, info, openTerminal, eject
-    case newTab, closeTab, nextTab, previousTab
+    case newTab, closeTab, nextTab, previousTab, toggleView
 }
 
 public struct KeyModifiers: OptionSet, Hashable, Sendable {
@@ -91,6 +91,7 @@ public enum KeyMap {
         Chord(KeyCode.w, .command): .closeTab,
         Chord(KeyCode.tab, .control): .nextTab,
         Chord(KeyCode.tab, [.control, .shift]): .previousTab,
+        Chord(KeyCode.i, [.command, .control]): .toggleView,
     ]
 
     private static let mac: [Chord: Command] = [

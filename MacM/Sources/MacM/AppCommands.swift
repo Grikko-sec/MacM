@@ -66,6 +66,10 @@ struct AppCommands: Commands {
                 set: { workspace.active.setSort(workspace.active.state.sortKey, ascending: !$0) }))
             Toggle("사이드바 보기", isOn: Binding(get: { workspace.showsSidebar }, set: { workspace.showsSidebar = $0 }))
                 .keyboardShortcut("s", modifiers: [.command, .control])
+            Toggle("아이콘 보기", isOn: Binding(
+                get: { workspace.active.viewMode == .icons },
+                set: { workspace.active.viewMode = $0 ? .icons : .list }))
+                .keyboardShortcut("i", modifiers: [.command, .control])
             Picker("패널 배치", selection: Binding(get: { workspace.layout }, set: { workspace.layout = $0 })) {
                 Text("좌우로 놓기").tag(PanelLayout.sideBySide)
                 Text("위아래로 놓기").tag(PanelLayout.stacked)

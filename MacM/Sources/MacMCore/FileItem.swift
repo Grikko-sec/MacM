@@ -4,6 +4,16 @@ public enum SortKey: String, Sendable, CaseIterable {
     case name, size, modified
 }
 
+/// 클라우드 폴더(iCloud Drive, ~/Library/CloudStorage의 OneDrive·Google Drive·SynologyDrive …) 항목의 동기화 상태.
+public enum CloudStatus: Sendable, Hashable {
+    /// 클라우드에만 있고 이 Mac에는 내려받지 않았다.
+    case cloudOnly
+    case downloading
+    case uploading
+    /// 이 Mac에 내려받아 있다.
+    case downloaded
+}
+
 /// 목록 한 행. id는 끝 슬래시를 뺀 경로라 같은 폴더를 가리키는 URL끼리 항상 같다.
 public struct FileItem: Identifiable, Hashable, Sendable {
     public let id: String
@@ -19,11 +29,13 @@ public struct FileItem: Identifiable, Hashable, Sendable {
     public let modified: Date?
     /// Finder 태그.
     public let tags: [FileTag]
+    /// 클라우드 폴더 밖이면 nil.
+    public let cloud: CloudStatus?
 
     public init(
         url: URL, name: String? = nil, isFolder: Bool, isPackage: Bool = false,
         isHidden: Bool = false, isSymlink: Bool = false, size: Int64? = nil, modified: Date? = nil,
-        tags: [FileTag] = []
+        tags: [FileTag] = [], cloud: CloudStatus? = nil
     ) {
         self.id = url.path
         self.url = url
@@ -35,6 +47,7 @@ public struct FileItem: Identifiable, Hashable, Sendable {
         self.size = size
         self.modified = modified
         self.tags = tags
+        self.cloud = cloud
     }
 
     /// 폴더는 항상 먼저. 같은 값이면 Finder와 같은 이름 순서로 정한다.

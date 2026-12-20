@@ -18,6 +18,14 @@ final class PanelView: NSView {
     private let searchField = NSSearchField()
     private let scrollView = NSScrollView()
     private let table = FileTableView()
+    private let gridScroll = NSScrollView()
+    private let grid = FileGridView()
+    private let gridLayout = NSCollectionViewFlowLayout()
+    private let viewControl = NSSegmentedControl()
+    private var shownGridSize: CGFloat = 0
+    private var isIcons: Bool { panel.viewMode == .icons }
+    /// 키 입력을 받는 쪽: 목록 보기면 표, 아이콘 보기면 격자.
+    private var focusView: NSView { isIcons ? grid : table }
     private let markColumn = NSTableColumn(identifier: .init("mark"))
     private let nameColumn = NSTableColumn(identifier: .init("name"))
     private let sizeColumn = NSTableColumn(identifier: .init("size"))
@@ -95,6 +103,18 @@ final class PanelView: NSView {
         favoriteButton.action = #selector(showFavorites)
         favoriteButton.toolTip = "즐겨찾기"
 
+        viewControl.segmentCount = 2
+        viewControl.setImage(NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "목록 보기"), forSegment: 0)
+        viewControl.setImage(NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "아이콘 보기"), forSegment: 1)
+        viewControl.setToolTip("목록 보기", forSegment: 0)
+        viewControl.setToolTip("아이콘 보기 (⌃⌘I로 전환)", forSegment: 1)
+        viewControl.trackingMode = .selectOne
+        viewControl.segmentStyle = .separated
+        viewControl.controlSize = .small
+        viewControl.refusesFirstResponder = true
+        viewControl.target = self
+        viewControl.action = #selector(viewModeClicked)
+
         // 하단 전체 경로: 커서가 있는 항목의 경로를 줄여 쓰지 않고 줄을 바꿔 끝까지 보여 준다. 드래그해 복사할 수 있다.
         pathLabel.isSelectable = true
         pathLabel.textColor = .secondaryLabelColor
@@ -161,7 +181,38 @@ final class PanelView: NSView {
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
 
-        let pathRow = NSStackView(views: [pathControl, favoriteButton])
+        // 아이콘 보기. 끌어서 놓기는 목록 보기에서만 한다.
+        gridLayout.minimumInteritemSpacing = 6
+        gridLayout.minimumLineSpacing = 8
+        gridLayout.sectionInset = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+        grid.collectionViewLayout = gridLayout
+        grid.register(FileGridItem.self, forItemWithIdentifier: FileGridItem.identifier)
+        grid.isSelectable = true
+        grid.allowsMultipleSelection = false
+        grid.backgroundColors = [.clear]
+        grid.dataSource = self
+        grid.delegate = self
+        grid.setAccessibilityLabel(side == .left ? "왼쪽 패널 아이콘" : "오른쪽 패널 아이콘")
+        grid.onCommand = { [weak self] in self?.handle($0) ?? false }
+        grid.onFocus = { [weak self] in
+            self?.activate()
+            self?.workspace.isEditingText = false
+        }
+        grid.onCopy = table.onCopy
+        grid.onPaste = table.onPaste
+        grid.onSelectAll = table.onSelectAll
+        grid.onUndo = workspace.undoManager
+        grid.onDoubleClick = { [weak self] in self?.openCursorItem() }
+        let gridMenu = NSMenu()
+        gridMenu.delegate = self
+        grid.menu = gridMenu
+        gridScroll.documentView = grid
+        gridScroll.hasVerticalScroller = true
+        gridScroll.autohidesScrollers = true
+        gridScroll.drawsBackground = false
+        gridScroll.isHidden = true
+
+        let pathRow = NSStackView(views: [pathControl, favoriteButton, viewControl])
         pathRow.orientation = .horizontal
         pathRow.spacing = 4
 
@@ -170,7 +221,7 @@ final class PanelView: NSView {
         tabRow.distribution = .fill
         tabRow.spacing = 4
 
-        let stack = NSStackView(views: [tabRow, pathRow, searchField, scrollView, pathLabel])
+        let stack = NSStackView(views: [tabRow, pathRow, searchField, scrollView, gridScroll, pathLabel])
         stack.orientation = .vertical
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -190,6 +241,8 @@ final class PanelView: NSView {
             searchField.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -10),
             scrollView.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
+            gridScroll.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
+            gridScroll.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
         ])
     }
 
@@ -241,6 +294,7 @@ final class PanelView: NSView {
         applyFontSize()
 
         renderTabs()
+        renderViewMode()
         if pathControl.url?.path != state.folder.path { pathControl.url = state.folder }
         let fullPath = state.cursorItem?.url.path ?? state.folder.path
         if pathLabel.stringValue != fullPath { pathLabel.stringValue = fullPath }
@@ -258,7 +312,14 @@ final class PanelView: NSView {
         }
 
         markColumn.isHidden = state.marked.isEmpty
-        if renaming == nil, state.visible != shownItems {
+        if isIcons, renaming == nil, state.visible != shownItems || state.marked != shownMarks {
+            shownItems = state.visible
+            shownMarks = state.marked
+            isSyncingSelection = true
+            grid.reloadData()
+            isSyncingSelection = false
+            shownCursor = nil  // 다시 읽은 뒤 커서 칸이 보이게 한다.
+        } else if renaming == nil, state.visible != shownItems {
             shownItems = state.visible
             shownMarks = state.marked
             shownSizes = state.folderSizes
@@ -293,8 +354,38 @@ final class PanelView: NSView {
 
         if isActive != wasActive, window != nil {
             wasActive = isActive
-            if isActive, searchField.currentEditor() == nil { window?.makeFirstResponder(table) }
+            if isActive, searchField.currentEditor() == nil { window?.makeFirstResponder(focusView) }
         }
+    }
+
+    private func renderViewMode() {
+        let icons = isIcons
+        if viewControl.selectedSegment != (icons ? 1 : 0) { viewControl.selectedSegment = icons ? 1 : 0 }
+        guard gridScroll.isHidden == icons else {
+            if icons { updateGridSize() }
+            return
+        }
+        let hadFocus = window?.firstResponder === table || window?.firstResponder === grid
+        scrollView.isHidden = icons
+        gridScroll.isHidden = !icons
+        shownItems = []  // 새 보기에 처음부터 채운다.
+        shownCursor = nil
+        if icons { updateGridSize() }
+        if hadFocus { window?.makeFirstResponder(focusView) }
+    }
+
+    /// 칸 크기는 글자 크기를 따른다.
+    private func updateGridSize() {
+        let side = (fontSize * 6).rounded()
+        guard side != shownGridSize else { return }
+        shownGridSize = side
+        gridLayout.itemSize = NSSize(width: side + 24, height: side + 12 + fontSize * 2.8)
+        shownItems = []
+    }
+
+    @objc private func viewModeClicked() {
+        activate()
+        panel.viewMode = viewControl.selectedSegment == 1 ? .icons : .list
     }
 
     private func renderTabs() {
@@ -320,7 +411,7 @@ final class PanelView: NSView {
     @objc private func tabClicked() {
         activate()
         if tabControl.selectedSegment != panel.selectedTab { panel.select(tab: tabControl.selectedSegment) }
-        window?.makeFirstResponder(table)
+        window?.makeFirstResponder(focusView)
     }
 
     @objc private func newTabClicked() { _ = handle(.newTab) }
@@ -332,6 +423,19 @@ final class PanelView: NSView {
 
     private func syncSelection(to cursor: FileItem.ID?) {
         let row = cursor.flatMap { id in shownItems.firstIndex { $0.id == id } } ?? -1
+        if isIcons {
+            let paths: Set<IndexPath> = row >= 0 ? [IndexPath(item: row, section: 0)] : []
+            if grid.selectionIndexPaths != paths {
+                isSyncingSelection = true
+                grid.selectionIndexPaths = paths
+                isSyncingSelection = false
+            }
+            if cursor != shownCursor {
+                shownCursor = cursor
+                if row >= 0 { grid.scrollToItems(at: paths, scrollPosition: .nearestHorizontalEdge) }
+            }
+            return
+        }
         if table.selectedRow != row {
             isSyncingSelection = true
             if row >= 0 {
@@ -407,6 +511,7 @@ final class PanelView: NSView {
         case .nextTab: return panel.cycleTab(by: 1)
         case .previousTab: return panel.cycleTab(by: -1)
         case .addFavorite: workspace.toggleFavorites(from: side)
+        case .toggleView: panel.viewMode = isIcons ? .list : .icons
         }
         return true
     }
@@ -434,6 +539,10 @@ final class PanelView: NSView {
     // MARK: 이름 변경·새 폴더
 
     private func startRename() {
+        if isIcons {
+            renameWithAlert()
+            return
+        }
         guard renaming == nil, let item = panel.state.cursorItem,
             let row = shownItems.firstIndex(where: { $0.id == item.id })
         else {
@@ -464,7 +573,7 @@ final class PanelView: NSView {
         let newName = field.stringValue
         renaming = nil
         workspace.isEditingText = false
-        if field.currentEditor() != nil { window?.makeFirstResponder(table) }
+        if field.currentEditor() != nil { window?.makeFirstResponder(focusView) }
         field.isEditable = false
         field.drawsBackground = false
         field.delegate = nil
@@ -480,6 +589,44 @@ final class PanelView: NSView {
             }
         }
         render()
+    }
+
+    /// 아이콘 보기의 이름 변경: 칸 안에서 고치는 대신 입력 창을 띄운다.
+    private func renameWithAlert() {
+        guard let item = panel.state.cursorItem, let window else {
+            NSSound.beep()
+            return
+        }
+        let name = item.url.lastPathComponent
+        let alert = NSAlert()
+        alert.messageText = "이름 변경"
+        alert.addButton(withTitle: "변경")
+        alert.addButton(withTitle: "취소")
+        let field = NSTextField(string: name)
+        field.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        workspace.isEditingText = true
+        alert.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.workspace.isEditingText = false
+                self.window?.makeFirstResponder(self.focusView)
+                let newName = field.stringValue
+                guard response == .alertFirstButtonReturn, newName != name else { return }
+                do {
+                    let renamed = try FileActions.rename(item.url, to: newName)
+                    self.workspace.record(ReversibleChange(name: "이름 변경", moves: [.init(from: renamed, to: item.url)]))
+                    self.panel.refresh(select: renamed.path)
+                } catch {
+                    NSSound.beep()
+                    self.workspace.show(error.localizedDescription)
+                }
+            }
+        }
+        // 확장자를 뺀 부분만 선택한다.
+        let base = item.isFolder ? name : (name as NSString).deletingPathExtension
+        field.currentEditor()?.selectedRange = NSRange(location: 0, length: (base.isEmpty ? name : base).utf16.count)
     }
 
     private func createFolder() {
@@ -612,7 +759,12 @@ final class PanelView: NSView {
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(
             rootView: FolderPeekView(folder: item.url, showHidden: panel.state.showHidden, fontSize: workspace.fontSize))
-        popover.show(relativeTo: table.rect(ofRow: row), of: table, preferredEdge: .maxX)
+        if isIcons {
+            let frame = grid.frameForItem(at: row)
+            popover.show(relativeTo: frame, of: grid, preferredEdge: .maxX)
+        } else {
+            popover.show(relativeTo: table.rect(ofRow: row), of: table, preferredEdge: .maxX)
+        }
         folderPeek = popover
     }
 
@@ -657,7 +809,7 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
         case nameColumn.identifier:
             let cell = makeCell("name", text: true, image: size + 3)
             cell.textField?.font = .systemFont(ofSize: size)
-            cell.textField?.attributedStringValue = Tags.title(item.name, tags: item.tags, size: size)
+            cell.textField?.attributedStringValue = Tags.title(item.name, tags: item.tags, size: size, cloud: item.cloud)
             cell.textField?.lineBreakMode = .byTruncatingMiddle  // 확장자가 남도록 가운데를 줄인다
             cell.imageView?.image = IconCache.icon(for: item)
             cell.toolTip = item.url.path
@@ -814,7 +966,7 @@ extension PanelView: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         activate()
-        let row = table.clickedRow
+        let row = isIcons ? grid.clickedIndex : table.clickedRow
         // 표시되지 않은 행을 누르면 그 행으로 커서를 옮긴다(Finder와 같다).
         if row >= 0, row < shownItems.count, !shownMarks.contains(shownItems[row].id) {
             panel.setCursor(shownItems[row].id)
@@ -827,9 +979,11 @@ extension PanelView: NSMenuDelegate {
         }
         if row >= 0 {
             add("열기", .enter)
+            if let openWith = openWithMenu() { menu.addItem(openWith) }
             add("미리보기", .preview)
             add("Finder에서 보기", .revealInFinder)
             add("경로 복사", .copyPath)
+            addCloudItems(to: menu)
             let folders = panel.state.targets.filter(\.isFolder).map(\.url)
             if !folders.isEmpty {
                 let allFavorite = folders.allSatisfy(workspace.favorites.contains)
@@ -919,7 +1073,7 @@ extension PanelView: @preconcurrency QLPreviewPanelDataSource, @preconcurrency Q
     /// 미리보기가 떠 있는 동안에도 화살표·표시 키는 목록이 받는다.
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
         guard event.type == .keyDown else { return false }
-        table.keyDown(with: event)
+        focusView.keyDown(with: event)
         return true
     }
 }
@@ -965,13 +1119,13 @@ extension PanelView: NSSearchFieldDelegate {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.moveDown(_:)):
             // Return은 목록으로 돌아가기만 한다. 파일을 열지 않는다.
-            window?.makeFirstResponder(table)
+            window?.makeFirstResponder(focusView)
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             searchField.stringValue = ""
             panel.setFilter("")
             panel.isFilterVisible = false
-            window?.makeFirstResponder(table)
+            window?.makeFirstResponder(focusView)
             return true
         default:
             return false
@@ -1059,7 +1213,7 @@ enum Tags {
     }
 
     /// 이름 뒤에 색상 태그 점을 붙인다. 가운데를 줄여 점이 잘리지 않게 한다.
-    static func title(_ name: String, tags: [FileTag], size: CGFloat) -> NSAttributedString {
+    static func title(_ name: String, tags: [FileTag], size: CGFloat, cloud: CloudStatus? = nil) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
         let text = NSMutableAttributedString(string: name, attributes: [
@@ -1073,6 +1227,24 @@ enum Tags {
                     .font: NSFont.systemFont(ofSize: size * 0.7), .foregroundColor: color, .paragraphStyle: paragraph,
                 ]))
             }
+        }
+        // 클라우드 동기화 상태: 클라우드에만 있음·내려받는 중·올리는 중. 내려받아 둔 파일은 표시하지 않는다(Finder와 같다).
+        let symbol: (String, String)? = switch cloud {
+        case .cloudOnly: ("icloud", "클라우드에만 있음")
+        case .downloading: ("icloud.and.arrow.down", "내려받는 중")
+        case .uploading: ("icloud.and.arrow.up", "올리는 중")
+        case .downloaded, nil: nil
+        }
+        if let (name, label) = symbol,
+            let image = NSImage(systemSymbolName: name, accessibilityDescription: label)?
+                .withSymbolConfiguration(.init(pointSize: size * 0.85, weight: .regular))?
+                .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
+        {
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            attachment.bounds = CGRect(x: 0, y: -size * 0.15, width: image.size.width, height: image.size.height)
+            text.append(NSAttributedString(string: "  "))
+            text.append(NSAttributedString(attachment: attachment))
         }
         return text
     }
@@ -1115,5 +1287,138 @@ enum IconCache {
         }
         cache[key] = icon
         return icon
+    }
+}
+
+// MARK: - 아이콘 보기
+
+extension PanelView: NSCollectionViewDataSource, NSCollectionViewDelegate {
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { shownItems.count }
+
+    func collectionView(
+        _ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath
+    ) -> NSCollectionViewItem {
+        let cell = collectionView.makeItem(withIdentifier: FileGridItem.identifier, for: indexPath)
+        if let cell = cell as? FileGridItem, indexPath.item < shownItems.count {
+            let item = shownItems[indexPath.item]
+            cell.configure(item, marked: shownMarks.contains(item.id), fontSize: fontSize)
+        }
+        return cell
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        guard !isSyncingSelection, let index = indexPaths.first?.item, index < shownItems.count else { return }
+        panel.setCursor(shownItems[index].id)
+    }
+}
+
+// MARK: - 다음으로 열기·클라우드
+
+extension PanelView {
+    /// 우클릭 ‘다음으로 열기’: 고른 파일을 열 수 있는 앱들. 기본 앱이 맨 위.
+    fileprivate func openWithMenu() -> NSMenuItem? {
+        let files = panel.state.targets.filter { !$0.isFolder }.map(\.url)
+        guard let first = files.first else { return nil }
+        let system = NSWorkspace.shared
+        let preferred = system.urlForApplication(toOpen: first)
+        var seen: Set<String> = []
+        let apps = ([preferred].compactMap { $0 } + system.urlsForApplications(toOpen: first))
+            .filter { seen.insert($0.path).inserted }
+            .prefix(30)
+        let root = NSMenuItem(title: "다음으로 열기", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        for app in apps {
+            let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+            let item = NSMenuItem(
+                title: app == preferred ? "\(name) (기본)" : name, action: #selector(openWithApp(_:)), keyEquivalent: "")
+            item.representedObject = app
+            item.target = self
+            let icon = system.icon(forFile: app.path)
+            icon.size = NSSize(width: 16, height: 16)
+            item.image = icon
+            submenu.addItem(item)
+            if app == preferred, apps.count > 1 { submenu.addItem(.separator()) }
+        }
+        submenu.addItem(.separator())
+        let other = NSMenuItem(title: "다른 앱…", action: #selector(openWithOtherApp), keyEquivalent: "")
+        other.target = self
+        submenu.addItem(other)
+        root.submenu = submenu
+        return root
+    }
+
+    @objc private func openWithApp(_ sender: NSMenuItem) {
+        guard let app = sender.representedObject as? URL else { return }
+        open(files: panel.state.targets.filter { !$0.isFolder }.map(\.url), with: app)
+    }
+
+    @objc private func openWithOtherApp() {
+        let files = panel.state.targets.filter { !$0.isFolder }.map(\.url)
+        guard !files.isEmpty, let window else { return }
+        let chooser = NSOpenPanel()
+        chooser.directoryURL = URL(filePath: "/Applications", directoryHint: .isDirectory)
+        chooser.allowedContentTypes = [.application]
+        chooser.prompt = "열기"
+        chooser.message = "\(files.count == 1 ? "‘\(files[0].lastPathComponent)’" : "파일 \(files.count)개")을(를) 열 앱을 고르세요."
+        chooser.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                guard response == .OK, let app = chooser.url else { return }
+                self?.open(files: files, with: app)
+            }
+        }
+    }
+
+    private func open(files: [URL], with app: URL) {
+        let workspace = workspace
+        NSWorkspace.shared.open(files, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            guard let message = error?.localizedDescription else { return }
+            Task { @MainActor in workspace.show("열지 못했습니다. \(message)") }
+        }
+    }
+
+    /// 클라우드 폴더에서: 클라우드에만 있는 항목은 ‘지금 내려받기’, 내려받은 항목은 ‘다운로드 제거’.
+    fileprivate func addCloudItems(to menu: NSMenu) {
+        let targets = panel.state.targets
+        if targets.contains(where: { $0.cloud == .cloudOnly }) {
+            let item = NSMenuItem(title: "지금 내려받기", action: #selector(downloadFromCloud), keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        if targets.contains(where: { $0.cloud == .downloaded }) {
+            let item = NSMenuItem(title: "다운로드 제거", action: #selector(evictFromCloud), keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+    }
+
+    @objc private func downloadFromCloud() {
+        let urls = panel.state.targets.filter { $0.cloud == .cloudOnly }.map(\.url)
+        let failures = urls.filter { (try? FileManager.default.startDownloadingUbiquitousItem(at: $0)) == nil }
+        workspace.show(failures.isEmpty
+            ? "\(urls.count)개 항목을 내려받기 시작했습니다."
+            : "‘\(failures[0].lastPathComponent)’을(를) 내려받지 못했습니다.")
+        refreshWhileSyncing()
+    }
+
+    @objc private func evictFromCloud() {
+        let urls = panel.state.targets.filter { $0.cloud == .downloaded }.map(\.url)
+        let failures = urls.filter { (try? FileManager.default.evictUbiquitousItem(at: $0)) == nil }
+        workspace.show(failures.isEmpty
+            ? "\(urls.count)개 항목의 다운로드를 제거했습니다. 파일은 클라우드에 남아 있습니다."
+            : "‘\(failures[0].lastPathComponent)’의 다운로드를 제거하지 못했습니다. 동기화가 끝나지 않았거나 열려 있을 수 있습니다.")
+        refreshWhileSyncing()
+    }
+
+    /// 동기화 상태 변화는 폴더 감시로 알 수 없어, 잠시 몇 번 다시 읽는다.
+    private func refreshWhileSyncing() {
+        let panel = panel
+        let folder = panel.state.folder
+        Task {
+            for seconds in [1, 3, 8, 20] {
+                try? await Task.sleep(for: .seconds(seconds))
+                guard panel.state.folder == folder else { return }
+                panel.refresh()
+            }
+        }
     }
 }

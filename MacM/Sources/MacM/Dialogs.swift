@@ -351,7 +351,60 @@ final class SearchModel {
 
     func cancel() {
         flag?.cancel()
+        stopSpotlight()
         isRunning = false
+    }
+
+    // MARK: Spotlight
+
+    @ObservationIgnored private var spotlight: NSMetadataQuery?
+    @ObservationIgnored private var spotlightObserver: (any NSObjectProtocol)?
+
+    /// Finder의 ⌘F처럼 Spotlight 색인으로 이름이나 내용에 글자가 들어 있는 항목을 찾는다.
+    func startSpotlight(in root: URL, text: String) {
+        cancel()
+        results = []
+        hitLimit = false
+        let escaped = text.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        guard !escaped.isEmpty,
+            let predicate = NSPredicate(fromMetadataQueryString:
+                "(kMDItemFSName == \"*\(escaped)*\"cd) || (kMDItemTextContent == \"\(escaped)*\"cdw)")
+        else { return }
+        let query = NSMetadataQuery()
+        query.predicate = predicate
+        query.searchScopes = [root]
+        spotlightObserver = NotificationCenter.default.addObserver(
+            forName: .NSMetadataQueryDidFinishGathering, object: query, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finishSpotlight() }
+        }
+        spotlight = query
+        isRunning = true
+        if !query.start() {
+            stopSpotlight()
+            isRunning = false
+        }
+    }
+
+    private func finishSpotlight() {
+        guard let query = spotlight else { return }
+        query.disableUpdates()
+        let count = query.resultCount
+        let paths = (0..<min(count, Self.limit)).compactMap {
+            (query.result(at: $0) as? NSMetadataItem)?.value(forAttribute: NSMetadataItemPathKey) as? String
+        }
+        results = paths.map { DirectoryReader.item(for: URL(filePath: $0)) }
+        hitLimit = count > Self.limit
+        stopSpotlight()
+        isRunning = false
+    }
+
+    private func stopSpotlight() {
+        spotlight?.stop()
+        spotlight = nil
+        if let spotlightObserver { NotificationCenter.default.removeObserver(spotlightObserver) }
+        spotlightObserver = nil
     }
 }
 
@@ -361,13 +414,26 @@ struct SearchSheet: View {
     let side: Side
     @State private var query = ""
     @State private var model = SearchModel()
+    /// true면 Spotlight로 이름과 내용을 찾는다.
+    @AppStorage("searchContents") private var searchContents = false
     @State private var selection: FileItem.ID?
 
     private var root: URL { workspace.panel(side).state.folder }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("‘\(FileManager.default.displayName(atPath: root.path))’ 아래에서 이름 검색").font(.headline)
+            HStack {
+                Text("‘\(FileManager.default.displayName(atPath: root.path))’ 아래에서 검색").font(.headline)
+                Spacer()
+                Picker("", selection: $searchContents) {
+                    Text("이름").tag(false)
+                    Text("이름·내용 (Spotlight)").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .onChange(of: searchContents) { if !query.isEmpty { start() } }
+            }
             HStack {
                 TextField("찾을 이름 (Return으로 검색)", text: $query)
                     .textFieldStyle(.roundedBorder)
@@ -409,12 +475,22 @@ struct SearchSheet: View {
     private var status: String {
         if model.isRunning { return "찾는 중… \(model.results.count)개" }
         if model.hitLimit { return "\(SearchModel.limit)개에서 멈췄습니다. 검색어를 더 구체적으로 입력하세요." }
-        return query.isEmpty ? "앱 번들 내부와 링크된 폴더는 찾지 않습니다." : "\(model.results.count)개 찾음 · 더블클릭하거나 Return으로 위치로 이동"
+        if query.isEmpty {
+            return searchContents
+                ? "Spotlight 색인으로 파일 이름과 내용(문서·PDF 글자)을 찾습니다. 색인되지 않은 곳은 찾지 못합니다."
+                : "앱 번들 내부와 링크된 폴더는 찾지 않습니다."
+        }
+        return "\(model.results.count)개 찾음 · 더블클릭하거나 Return으로 위치로 이동"
     }
 
     private func start() {
         selection = nil
-        model.start(in: root, query: query, includeHidden: workspace.panel(side).state.showHidden)
+        let hidden = workspace.panel(side).state.showHidden
+        if searchContents {
+            model.startSpotlight(in: root, text: query)
+        } else {
+            model.start(in: root, query: query, includeHidden: hidden)
+        }
     }
 
     private func relativeFolder(of item: FileItem) -> String {

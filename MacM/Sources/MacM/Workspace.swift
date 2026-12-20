@@ -8,6 +8,10 @@ enum PanelLayout: String {
     case sideBySide, stacked
 }
 
+enum ViewMode: String {
+    case list, icons
+}
+
 enum Side {
     case left, right
     var other: Side { self == .left ? .right : .left }
@@ -24,6 +28,10 @@ final class PanelModel {
     private(set) var tabs: [PanelState] = []
     private(set) var selectedTab = 0
     nonisolated static let maxTabs = 5
+    /// 목록 보기·아이콘 보기. 패널마다 기억한다.
+    var viewMode: ViewMode = .list {
+        didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: defaultsKey + "View") }
+    }
     /// 현재 폴더가 있는 볼륨의 남은 공간.
     private(set) var freeSpace: Int64?
     /// 마지막 폴더를 기억하는 키. 다음 실행 때 이 폴더에서 시작한다.
@@ -47,6 +55,7 @@ final class PanelModel {
             .first { FileSystem.isDirectory($0.resolvingSymlinksInPath()) }
             ?? FileManager.default.homeDirectoryForCurrentUser
         state = PanelState(folder: folder)
+        viewMode = ViewMode(rawValue: defaults.string(forKey: defaultsKey + "View") ?? "") ?? .list
         // 지난번 탭들. 선택된 탭은 위에서 정한 폴더로 연다.
         let savedTabs = (defaults.stringArray(forKey: defaultsKey + "Tabs") ?? [])
             .map { URL(filePath: $0, directoryHint: .isDirectory) }

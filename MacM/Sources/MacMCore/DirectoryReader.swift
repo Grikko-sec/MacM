@@ -7,14 +7,27 @@ public enum DirectoryReader {
         .fileSizeKey, .contentModificationDateKey, .localizedNameKey,
     ]
 
+    /// 동기화 상태 키. 클라우드 폴더에서만 읽는다.
+    static let cloudKeys: [URLResourceKey] = [
+        .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsDownloadingKey,
+        .ubiquitousItemIsUploadingKey,
+    ]
+
+    /// iCloud Drive(~/Library/Mobile Documents)나 File Provider 클라우드(~/Library/CloudStorage) 아래.
+    public static func isCloud(_ url: URL) -> Bool {
+        let path = url.path
+        return path.contains("/Library/CloudStorage/") || path.contains("/Library/Mobile Documents/")
+    }
+
     public static func read(_ folder: URL) throws -> [FileItem] {
         try FileManager.default
-            .contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [])
+            .contentsOfDirectory(at: folder, includingPropertiesForKeys: keys + (isCloud(folder) ? cloudKeys : []), options: [])
             .map(item(for:))
     }
 
     public static func item(for url: URL) -> FileItem {
-        let values = try? url.resourceValues(forKeys: Set(keys))
+        let isCloud = isCloud(url)
+        let values = try? url.resourceValues(forKeys: Set(keys + (isCloud ? cloudKeys : [])))
         let isLink = values?.isSymbolicLink ?? false
         var isDirectory = values?.isDirectory ?? false
         var isPackage = values?.isPackage ?? false
@@ -33,7 +46,15 @@ public enum DirectoryReader {
             isSymlink: isLink,
             size: isDirectory ? nil : values?.fileSize.map(Int64.init),
             modified: values?.contentModificationDate,
-            tags: FileTags.read(url)
+            tags: FileTags.read(url),
+            cloud: isCloud ? cloudStatus(values) : nil
         )
+    }
+
+    static func cloudStatus(_ values: URLResourceValues?) -> CloudStatus? {
+        guard let values, values.isUbiquitousItem == true else { return nil }
+        if values.ubiquitousItemIsUploading == true { return .uploading }
+        if values.ubiquitousItemIsDownloading == true { return .downloading }
+        return values.ubiquitousItemDownloadingStatus == .notDownloaded ? .cloudOnly : .downloaded
     }
 }
