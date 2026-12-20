@@ -510,7 +510,7 @@ final class PanelView: NSView {
         let menu = NSMenu()
         for (index, folder) in workspace.favorites.folders.enumerated() {
             let item = NSMenuItem(
-                title: FileManager.default.displayName(atPath: folder.path), action: #selector(openFavorite(_:)),
+                title: FavoritesStore.name(for: folder), action: #selector(openFavorite(_:)),
                 keyEquivalent: index < 9 ? "\(index + 1)" : "")
             item.keyEquivalentModifierMask = .command
             item.representedObject = folder

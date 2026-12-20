@@ -606,6 +606,15 @@ final class FavoritesStore {
 
     func contains(_ folder: URL) -> Bool { folders.contains { $0.path == folder.path } }
 
+    static func isHome(_ folder: URL) -> Bool {
+        folder.standardizedFileURL.path == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+    }
+
+    /// 즐겨찾기에 보일 이름. 홈 폴더는 계정 이름 대신 ‘홈’.
+    static func name(for folder: URL) -> String {
+        isHome(folder) ? "홈" : FileManager.default.displayName(atPath: folder.path)
+    }
+
     /// 있으면 빼고 없으면 넣는다. 넣었으면 true.
     @discardableResult
     func toggle(_ folder: URL) -> Bool {

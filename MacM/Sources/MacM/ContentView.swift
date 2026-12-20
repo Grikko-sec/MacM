@@ -94,7 +94,7 @@ struct Sidebar: View {
         List {
             Section("즐겨찾기") {
                 ForEach(workspace.favorites.folders, id: \.self) { folder in
-                    row(folder, name: FileManager.default.displayName(atPath: folder.path), current: current)
+                    row(folder, name: FavoritesStore.name(for: folder), current: current)
                         .contextMenu {
                             Button("왼쪽 패널에서 열기") { workspace.go(to: folder, side: .left) }
                             Button("오른쪽 패널에서 열기") { workspace.go(to: folder, side: .right) }
@@ -141,9 +141,13 @@ struct Sidebar: View {
             Label {
                 Text(name).lineLimit(1).truncationMode(.middle)
             } icon: {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: folder.path))
-                    .resizable()
-                    .frame(width: 16, height: 16)
+                if FavoritesStore.isHome(folder) {
+                    Image(systemName: "house").foregroundStyle(Color.accentColor).frame(width: 16, height: 16)
+                } else {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: folder.path))
+                        .resizable()
+                        .frame(width: 16, height: 16)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
