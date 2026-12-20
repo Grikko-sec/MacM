@@ -549,6 +549,17 @@ final class PanelView: NSView {
 
     @objc private func toggleFavorite() { _ = handle(.addFavorite) }
 
+    /// 우클릭한 폴더(표시가 있으면 표시한 폴더들)를 즐겨찾기에 넣는다. 모두 이미 있으면 뺀다.
+    @objc private func toggleFavoriteFolders() {
+        let folders = panel.state.targets.filter(\.isFolder)
+        let remove = folders.allSatisfy { workspace.favorites.contains($0.url) }
+        for folder in folders where workspace.favorites.contains(folder.url) == remove {
+            workspace.favorites.toggle(folder.url)
+        }
+        let subject = folders.count == 1 ? "‘\(folders[0].name)’" : "폴더 \(folders.count)개"
+        workspace.show(remove ? "\(subject)을(를) 즐겨찾기에서 뺐습니다." : "\(subject)을(를) 즐겨찾기에 추가했습니다.")
+    }
+
     // MARK: 미리보기
 
     private var isControllingPreview: Bool {
@@ -824,6 +835,15 @@ extension PanelView: NSMenuDelegate {
             add("미리보기", .preview)
             add("Finder에서 보기", .revealInFinder)
             add("경로 복사", .copyPath)
+            let folders = panel.state.targets.filter(\.isFolder).map(\.url)
+            if !folders.isEmpty {
+                let allFavorite = folders.allSatisfy(workspace.favorites.contains)
+                let favorite = NSMenuItem(
+                    title: allFavorite ? "즐겨찾기에서 빼기" : "즐겨찾기에 추가", action: #selector(toggleFavoriteFolders),
+                    keyEquivalent: "")
+                favorite.target = self
+                menu.addItem(favorite)
+            }
             menu.addItem(.separator())
             add("이름 변경", .rename)
             add("반대편에 복사…", .copy)
@@ -850,6 +870,7 @@ extension PanelView: NSMenuDelegate {
             add("Finder에서 보기", .revealInFinder)
             add("경로 복사", .copyPath)
             menu.addItem(.separator())
+            add(workspace.favorites.contains(panel.state.folder) ? "현재 폴더를 즐겨찾기에서 빼기" : "현재 폴더를 즐겨찾기에 추가", .addFavorite)
             add("터미널에서 열기", .openTerminal)
             add("폴더 크기 계산", .calculateSizes)
             add("두 폴더 비교", .compare)
