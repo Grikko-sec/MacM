@@ -22,7 +22,12 @@ struct MacMApp: App {
         }
 
         Settings {
-            SettingsView(workspace: workspace)
+            TabView {
+                SettingsView(workspace: workspace)
+                    .tabItem { Label("일반", systemImage: "gearshape") }
+                PermissionsView()
+                    .tabItem { Label("권한", systemImage: "lock.shield") }
+            }
         }
     }
 

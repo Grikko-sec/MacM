@@ -3,14 +3,16 @@ import SwiftUI
 
 struct ContentView: View {
     let workspace: Workspace
+    @AppStorage("sidebarWidth") private var sidebarWidth: Double = SidebarResizer.defaultWidth
 
     var body: some View {
         HStack(spacing: 0) {
             if workspace.showsSidebar {
-                // 분할 막대로 두면 처음 너비가 창의 4분의 1쯤으로 잡혀 너무 넓다. Finder 사이드바 정도로 고정한다.
+                // 분할 막대(HSplitView)는 처음 너비가 창의 4분의 1쯤으로 잡혀 너무 넓다.
+                // 직접 너비를 정하고 경계선을 끌어 조절한다. 두 번 누르면 기본 너비로 돌아간다.
                 Sidebar(workspace: workspace)
-                    .frame(width: 170)
-                Divider()
+                    .frame(width: sidebarWidth)
+                SidebarResizer(width: $sidebarWidth)
             }
             panels
         }
@@ -81,6 +83,38 @@ struct ContentView: View {
                 }
                 .help("앞으로 (⌘])")
                 .disabled(workspace.active.state.forwardStack.isEmpty)
+    }
+}
+
+/// 사이드바와 패널 사이 경계선. 끌면 사이드바 너비가 바뀌고 두 번 누르면 기본 너비가 된다.
+struct SidebarResizer: View {
+    static let defaultWidth: Double = 170
+    static let range: ClosedRange<Double> = 130...320
+    @Binding var width: Double
+    @State private var startWidth: Double?
+
+    var body: some View {
+        Divider()
+            .overlay {
+                // 1pt 선 위에 잡기 쉬운 8pt 폭의 손잡이를 겹친다.
+                Color.clear
+                    .frame(width: 8)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { value in
+                                let start = startWidth ?? width
+                                startWidth = start
+                                width = min(max(start + value.translation.width, Self.range.lowerBound), Self.range.upperBound)
+                            }
+                            .onEnded { _ in startWidth = nil }
+                    )
+                    .onTapGesture(count: 2) { width = Self.defaultWidth }
+            }
+            .accessibilityLabel("사이드바 너비 조절")
     }
 }
 
