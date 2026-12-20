@@ -16,7 +16,7 @@ jobs:
       run:
         working-directory: MacM
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 버전 확인
         run: |
