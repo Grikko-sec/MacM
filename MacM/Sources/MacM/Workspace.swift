@@ -340,6 +340,10 @@ final class Workspace {
     var fontSize: Double = UserDefaults.standard.object(forKey: "fontSize") as? Double ?? Workspace.defaultFontSize {
         didSet { UserDefaults.standard.set(fontSize, forKey: "fontSize") }
     }
+    /// 왼쪽 사이드바 글자 크기. 목록 글자 크기(⌘+ / ⌘−)와 따로 정한다.
+    var sidebarFontSize: Double = UserDefaults.standard.object(forKey: "sidebarFontSize") as? Double ?? 14 {
+        didSet { UserDefaults.standard.set(sidebarFontSize, forKey: "sidebarFontSize") }
+    }
 
     /// 메뉴에서 온 명령을 활성 패널에 넘기는 통로. 패널 화면이 등록한다.
     @ObservationIgnored var handlers: [Side: (Command) -> Bool] = [:]

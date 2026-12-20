@@ -196,7 +196,7 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .font(.system(size: max(13, workspace.fontSize - 1)))
+        .font(.system(size: workspace.sidebarFontSize))
     }
 
     private func row(_ folder: URL, name: String, symbol: String, current: String) -> some View {
@@ -385,17 +385,9 @@ struct SettingsView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            LabeledContent("글자 크기:") {
-                HStack {
-                    Slider(
-                        value: Bindable(workspace).fontSize, in: Workspace.fontRange, step: 1,
-                        label: { EmptyView() },
-                        minimumValueLabel: { Text("가").font(.system(size: 11)) },
-                        maximumValueLabel: { Text("가").font(.system(size: 18)) })
-                    Text("\(Int(workspace.fontSize))pt").monospacedDigit().frame(width: 40, alignment: .trailing)
-                }
-            }
-            Text("보기 메뉴의 ⌘+ / ⌘− / ⌘0으로도 바꿀 수 있습니다. 행 높이와 아이콘도 함께 바뀝니다.")
+            fontSlider("글자 크기:", value: Bindable(workspace).fontSize)
+            fontSlider("사이드바 글자 크기:", value: Bindable(workspace).sidebarFontSize)
+            Text("글자 크기는 파일 목록에 쓰며 보기 메뉴의 ⌘+ / ⌘− / ⌘0으로도 바꿀 수 있습니다. 행 높이와 아이콘도 함께 바뀝니다. 사이드바 글자 크기는 왼쪽 즐겨찾기·위치 목록에만 쓰입니다.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -409,6 +401,19 @@ struct SettingsView: View {
         }
         .padding(20)
         .frame(width: 460)
+    }
+
+    private func fontSlider(_ title: String, value: Binding<Double>) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(
+                    value: value, in: Workspace.fontRange, step: 1,
+                    label: { EmptyView() },
+                    minimumValueLabel: { Text("가").font(.system(size: 11)) },
+                    maximumValueLabel: { Text("가").font(.system(size: 18)) })
+                Text("\(Int(value.wrappedValue))pt").monospacedDigit().frame(width: 40, alignment: .trailing)
+            }
+        }
     }
 
     private var description: String {
