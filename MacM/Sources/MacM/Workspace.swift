@@ -149,6 +149,9 @@ final class PanelModel {
         let name = FileManager.default.displayName(atPath: folder.path)
         let nsError = error as NSError
         if nsError.domain == NSCocoaErrorDomain, nsError.code == NSFileReadNoPermissionError {
+            if folder.lastPathComponent == ".Trash" {
+                return "휴지통을 보려면 설정 → 권한에서 ‘전체 디스크 접근’을 켜세요."
+            }
             return "‘\(name)’ 폴더를 열 권한이 없습니다."
         }
         return "‘\(name)’ 폴더를 열 수 없습니다. \(nsError.localizedDescription)"
@@ -273,9 +276,11 @@ enum Dialog: Identifiable {
     case goToPath(Side)
     case batchRename([FileItem])
     case info(FileItem)
+    case connectServer
 
     var id: String {
         switch self {
+        case .connectServer: "connectServer"
         case .batchRename: "batchRename"
         case .info: "info"
         case .search: "search"
@@ -298,6 +303,8 @@ final class Workspace {
     let undoManager = UndoManager()
     /// 연결된 볼륨(외장 디스크·NAS). 연결·해제 알림 때 다시 읽는다.
     private(set) var volumes: [URL] = []
+    /// 사이드바 ‘위치’: iCloud Drive, 클라우드 저장소, 외장·네트워크 볼륨, 휴지통.
+    private(set) var locations: [SidebarLocation] = []
     var dialog: Dialog?
     /// 이름·필터·시트에서 글자를 입력하는 중. 이때는 ⌘⌫ 같은 파일 명령 메뉴를 꺼서 글자 편집 키로 쓰게 한다.
     var isEditingText = false
@@ -542,6 +549,26 @@ final class Workspace {
     private func reloadVolumes() {
         volumes = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: [.volumeLocalizedNameKey], options: [.skipHiddenVolumes]) ?? []
+        locations = SidebarLocation.load(volumes: volumes)
+    }
+
+    /// 사이드바 ‘위치’에서 숨기거나(경로), nil이면 숨긴 것을 모두 되살린다.
+    func hideLocation(_ url: URL?) {
+        var hidden = UserDefaults.standard.stringArray(forKey: SidebarLocation.hiddenKey) ?? []
+        if let url { hidden.append(url.path) } else { hidden = [] }
+        UserDefaults.standard.set(hidden, forKey: SidebarLocation.hiddenKey)
+        reloadVolumes()
+    }
+
+    /// 사이드바 AirDrop: 고른 항목을 AirDrop으로 보낸다.
+    func airDrop(from side: Side) {
+        let urls = panel(side).state.targets.map(\.url)
+        guard !urls.isEmpty, let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: urls) else {
+            NSSound.beep()
+            show("AirDrop으로 보낼 항목을 목록에서 고르세요.")
+            return
+        }
+        service.perform(withItems: urls)
     }
 
     /// 패널 폴더가 있는 볼륨을 꺼낸다. 그 볼륨을 보던 패널은 홈으로 옮긴다.
@@ -629,6 +656,53 @@ final class FavoritesStore {
                 }
                 + [URL(filePath: "/Applications", directoryHint: .isDirectory)]
         }
+        // Finder 사이드바 즐겨찾기를 한 번 가져와 Finder와 같은 순서로 맞춘다.
+        // 그 파일은 ‘전체 디스크 접근’이 있어야 읽히므로, 읽힐 때까지 실행할 때마다 다시 시도한다.
+        if !UserDefaults.standard.bool(forKey: "importedFinderFavorites"), importFinderFavorites() > 0 {
+            UserDefaults.standard.set(true, forKey: "importedFinderFavorites")
+        }
+    }
+
+    /// Finder 즐겨찾기를 앞에 Finder 순서대로 두고, MacM에만 있던 항목은 뒤에 남긴다. 가져온 개수를 돌려준다.
+    @discardableResult
+    func importFinderFavorites() -> Int {
+        let finder = Self.finderFavorites()
+        guard !finder.isEmpty else { return 0 }
+        let extras = folders.filter { folder in !finder.contains { $0.path == folder.path } }
+        folders = finder + extras
+        save()
+        return finder.count
+    }
+
+    /// Finder 사이드바 즐겨찾기 폴더(~/Library/Application Support/com.apple.sharedfilelist). AirDrop 같은 특수 항목은 뺀다.
+    static func finderFavorites() -> [URL] {
+        guard let items = finderSidebarItems("FavoriteItems") else { return [] }
+        return items.compactMap { item in
+                let custom = item["CustomItemProperties"] as? [String: Any] ?? [:]
+                if custom["com.apple.LSSharedFileList.SpecialItemIdentifier"] != nil { return nil }
+                if custom["com.apple.LSSharedFileList.ItemIsHidden"] as? Bool == true { return nil }
+                guard let bookmark = item["Bookmark"] as? Data else { return nil }
+                var stale = false
+                return try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &stale)
+        }
+    }
+
+    /// Finder 사이드바 목록 파일(FavoriteItems, FavoriteVolumes)의 항목. ‘전체 디스크 접근’이 없으면 nil.
+    nonisolated static func finderSidebarItems(_ list: String) -> [[String: Any]]? {
+        let folder = FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: "Library/Application Support/com.apple.sharedfilelist")
+        for ext in ["sfl4", "sfl3"] {
+            guard let data = try? Data(contentsOf: folder.appending(path: "com.apple.LSSharedFileList.\(list).\(ext)")),
+                let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data)
+            else { continue }
+            unarchiver.requiresSecureCoding = false
+            if let root = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? [String: Any],
+                let items = root["items"] as? [[String: Any]]
+            {
+                return items
+            }
+        }
+        return nil
     }
 
     func contains(_ folder: URL) -> Bool { folders.contains { $0.path == folder.path } }
@@ -650,7 +724,7 @@ final class FavoritesStore {
         for (directory, symbol) in known where fm.urls(for: directory, in: .userDomainMask).first?.path == folder.path {
             return symbol
         }
-        if folder.path == "/Applications" { return "square.grid.2x2" }
+        if folder.path == "/Applications" { return "a.square" }
         if folder.path == "/" { return "internaldrive" }
         if folder.path.hasPrefix("/Volumes/"), folder.deletingLastPathComponent().path == "/Volumes" { return "externaldrive" }
         return "folder"
@@ -686,5 +760,63 @@ final class FavoritesStore {
 
     private func save() {
         UserDefaults.standard.set(folders.compactMap { try? $0.bookmarkData() }, forKey: key)
+    }
+}
+
+/// 사이드바 ‘위치’ 항목. Finder처럼 iCloud Drive, 클라우드 저장소, 외장·네트워크 볼륨, 휴지통 순서.
+struct SidebarLocation: Hashable {
+    let url: URL
+    let name: String
+    let symbol: String
+    static let hiddenKey = "hiddenLocations"
+
+    static func load(volumes: [URL]) -> [SidebarLocation] {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        var result: [SidebarLocation] = []
+        let iCloud = home.appending(path: "Library/Mobile Documents/com~apple~CloudDocs")
+        // iCloud Drive 폴더를 실행 때 건드리면 권한 창이 뜨거나 멈출 수 있어, 로그인 여부만 본다.
+        if fm.ubiquityIdentityToken != nil { result.append(.init(url: iCloud, name: "iCloud Drive", symbol: "icloud")) }
+
+        // 클라우드 저장소(구글 드라이브, 원드라이브, 시놀로지 드라이브 등). 폴더 이름은 ‘공급자-계정’ 꼴이다.
+        let cloud = home.appending(path: "Library/CloudStorage")
+        // Finder 목록을 읽을 수 있으면(전체 디스크 접근) Finder가 보여 주는 것만: 목록에 있고 숨김 표시가 없는 것.
+        let shown: Set<String>? = FavoritesStore.finderSidebarItems("FavoriteVolumes").map { items in
+            Set(items.compactMap { item in
+                let custom = item["CustomItemProperties"] as? [String: Any] ?? [:]
+                guard custom["com.apple.finder.kLSSharedFileListItemIsFileProviderHidden"] == nil,
+                    let bookmark = item["Bookmark"] as? Data
+                else { return nil }
+                return URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: bookmark)?.path
+            })
+        }
+        let entries = ((try? fm.contentsOfDirectory(at: cloud, includingPropertiesForKeys: nil)) ?? [])
+            .filter { !$0.lastPathComponent.hasPrefix(".") && shown?.contains($0.path) != false }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        let providers = entries.map { providerName($0.lastPathComponent).provider }
+        for (entry, provider) in zip(entries, providers) {
+            let account = providerName(entry.lastPathComponent).account
+            // 같은 공급자가 여럿이면 계정을 붙여 구분한다(Finder의 ‘OneDrive - 회사’처럼).
+            let name = providers.filter { $0 == provider }.count > 1 && !account.isEmpty ? "\(provider) - \(account)" : provider
+            result.append(.init(url: entry, name: name, symbol: "cloud"))
+        }
+
+        for volume in volumes where volume.path != "/" {
+            let values = try? volume.resourceValues(forKeys: [.volumeLocalizedNameKey, .volumeIsLocalKey])
+            result.append(.init(
+                url: volume, name: values?.volumeLocalizedName ?? volume.lastPathComponent,
+                symbol: values?.volumeIsLocal == false ? "network" : "externaldrive"))
+        }
+        result.append(.init(url: home.appending(path: ".Trash"), name: "휴지통", symbol: "trash"))
+        let hidden = Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? [])
+        return result.filter { !hidden.contains($0.url.path) }
+    }
+
+    /// ‘GoogleDrive-계정’ → (‘Google Drive’, ‘계정’)
+    static func providerName(_ folderName: String) -> (provider: String, account: String) {
+        let parts = folderName.split(separator: "-", maxSplits: 1).map(String.init)
+        let known = ["GoogleDrive": "Google Drive", "OneDrive": "OneDrive", "SynologyDrive": "SynologyDrive", "Dropbox": "Dropbox", "Box": "Box"]
+        let provider = known[parts[0]] ?? parts[0]
+        return (provider, parts.count > 1 ? parts[1] : "")
     }
 }

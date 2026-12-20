@@ -24,6 +24,8 @@ struct DialogView: View {
             GoToPathSheet(workspace: workspace, side: side)
         case .batchRename(let items):
             BatchRenameSheet(workspace: workspace, items: items)
+        case .connectServer:
+            ConnectServerSheet(workspace: workspace)
         case .info(let item):
             InfoSheet(item: item) { workspace.dialog = nil }
         }
@@ -613,5 +615,51 @@ struct InfoSheet: View {
             mode & (1 << (8 - bit)) == 0 ? "-" : Array("rwx")[bit % 3]
         }
         return "\(folder ? "d" : "-")\(String(flags)) (\(String(mode & 0o777, radix: 8)))"
+    }
+}
+
+// MARK: - 서버에 연결
+
+/// 사이드바 ‘네트워크’: smb·afp·nfs 서버 주소를 열면 macOS가 로그인 창을 띄우고 볼륨을 연결한다.
+/// 연결된 볼륨은 사이드바 ‘위치’에 나타난다.
+struct ConnectServerSheet: View {
+    let workspace: Workspace
+    @AppStorage("lastServer") private var address = "smb://"
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("서버에 연결").font(.headline)
+            TextField("smb://서버 주소/공유 폴더", text: $address)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 14, design: .monospaced))
+            if let error {
+                Text(error).font(.callout).foregroundStyle(.red)
+            } else {
+                Text("예: smb://nas.local, smb://192.168.0.10/공유. 연결되면 사이드바 ‘위치’에 볼륨이 나타납니다.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("취소") { workspace.dialog = nil }.keyboardShortcut(.cancelAction)
+                Button("연결", action: connect).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+    }
+
+    private func connect() {
+        let text = address.trimmingCharacters(in: .whitespaces)
+        guard let url = URL(string: text.contains("://") ? text : "smb://\(text)"), let host = url.host(), !host.isEmpty,
+            ["smb", "afp", "nfs", "cifs"].contains(url.scheme?.lowercased() ?? "")
+        else {
+            error = "smb://서버 주소 형식으로 입력하세요."
+            return
+        }
+        address = url.absoluteString
+        workspace.dialog = nil
+        NSWorkspace.shared.open(url)
+        workspace.show("‘\(host)’에 연결하는 중… 연결되면 사이드바 ‘위치’에 나타납니다.")
     }
 }

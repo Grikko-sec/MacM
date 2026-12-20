@@ -126,9 +126,12 @@ struct Sidebar: View {
     var body: some View {
         let current = workspace.active.state.folder.path
         List {
-            Section("즐겨찾기") {
+            Section {
+                action("AirDrop", symbol: "dot.radiowaves.left.and.right", help: "목록에서 고른 항목을 AirDrop으로 보냅니다") {
+                    workspace.airDrop(from: workspace.activeSide)
+                }
                 ForEach(workspace.favorites.folders, id: \.self) { folder in
-                    row(folder, name: FavoritesStore.name(for: folder), current: current)
+                    row(folder, name: FavoritesStore.name(for: folder), symbol: FavoritesStore.symbol(for: folder), current: current)
                         .contextMenu {
                             Button("왼쪽 패널에서 열기") { workspace.go(to: folder, side: .left) }
                             Button("오른쪽 패널에서 열기") { workspace.go(to: folder, side: .right) }
@@ -155,29 +158,61 @@ struct Sidebar: View {
                 .help(candidates.map(\.path).joined(separator: "\n"))
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-            }
-            if !workspace.volumes.isEmpty {
-                Section("볼륨") {
-                    ForEach(workspace.volumes, id: \.self) { volume in
-                        let name = (try? volume.resourceValues(forKeys: [.volumeLocalizedNameKey]))?.volumeLocalizedName
-                            ?? volume.lastPathComponent
-                        row(volume, name: name, current: current)
+            } header: {
+                Text("즐겨찾기")
+                    .contextMenu {
+                        Button("Finder 즐겨찾기 다시 가져오기") {
+                            let count = workspace.favorites.importFinderFavorites()
+                            workspace.show(count > 0 ? "Finder 즐겨찾기 \(count)개를 가져왔습니다."
+                                : "Finder 즐겨찾기를 읽으려면 설정 → 권한에서 ‘전체 디스크 접근’을 켜세요.")
+                        }
                     }
+            }
+            // Finder처럼 iCloud Drive → 클라우드 저장소 → 외장·네트워크 볼륨 → 네트워크 → 휴지통.
+            Section {
+                ForEach(workspace.locations.filter { $0.symbol != "trash" }, id: \.self) { location in
+                    locationRow(location, current: current)
                 }
+                action("네트워크", symbol: "network", help: "서버에 연결(smb://, afp://)") { workspace.dialog = .connectServer }
+                ForEach(workspace.locations.filter { $0.symbol == "trash" }, id: \.self) { location in
+                    locationRow(location, current: current)
+                }
+            } header: {
+                Text("위치")
+                    .contextMenu {
+                        Button("숨긴 위치 모두 보이기") { workspace.hideLocation(nil) }
+                    }
             }
         }
         .listStyle(.sidebar)
         .font(.system(size: max(12, workspace.fontSize - 2)))
     }
 
-    private func row(_ folder: URL, name: String, current: String) -> some View {
-        Button {
-            workspace.go(to: folder)
-        } label: {
+    private func row(_ folder: URL, name: String, symbol: String, current: String) -> some View {
+        item(name, symbol: symbol, selected: current == folder.path) { workspace.go(to: folder) }
+            .help(folder.path)
+    }
+
+    private func locationRow(_ location: SidebarLocation, current: String) -> some View {
+        row(location.url, name: location.name, symbol: location.symbol, current: current)
+            .contextMenu {
+                Button("왼쪽 패널에서 열기") { workspace.go(to: location.url, side: .left) }
+                Button("오른쪽 패널에서 열기") { workspace.go(to: location.url, side: .right) }
+                Divider()
+                Button("사이드바에서 숨기기") { workspace.hideLocation(location.url) }
+            }
+    }
+
+    private func action(_ name: String, symbol: String, help: String, perform: @escaping () -> Void) -> some View {
+        item(name, symbol: symbol, selected: false, perform: perform).help(help)
+    }
+
+    private func item(_ name: String, symbol: String, selected: Bool, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
             Label {
                 Text(name).lineLimit(1).truncationMode(.middle)
             } icon: {
-                Image(systemName: FavoritesStore.symbol(for: folder))
+                Image(systemName: symbol)
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 16, height: 16)
             }
@@ -187,8 +222,7 @@ struct Sidebar: View {
         .buttonStyle(.plain)
         .padding(.vertical, 2)
         .padding(.horizontal, 4)
-        .background(current == folder.path ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 5))
-        .help(folder.path)
+        .background(selected ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 5))
     }
 }
 
