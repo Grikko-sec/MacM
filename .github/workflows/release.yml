@@ -43,6 +43,8 @@ jobs:
           security import "$RUNNER_TEMP/macm.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           rm "$RUNNER_TEMP/macm.p12"
+          # codesign은 검색 목록에 있는 키체인에서만 인증서를 찾는다.
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           echo "SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
           echo "SIGN_IDENTITY=$(security find-identity -p codesigning "$keychain" | awk '/MacM Self-Signed/ {print $2; exit}')" >> "$GITHUB_ENV"
 
