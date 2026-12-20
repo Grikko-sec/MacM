@@ -35,13 +35,19 @@ final class PanelModel {
 
     init(defaultsKey: String) {
         self.defaultsKey = defaultsKey
-        // 실행 인자(-leftFolder 경로)나 지난번 폴더. 없거나 사라졌으면 홈.
-        let saved = UserDefaults.standard.string(forKey: defaultsKey).map { URL(filePath: $0, directoryHint: .isDirectory) }
-        let folder = saved.flatMap { FileSystem.isDirectory($0.resolvingSymlinksInPath()) ? $0 : nil }
+        // 시작 폴더: 실행 인자(-leftFolder 경로) → 설정에서 지정한 폴더 → 지난번 폴더 → 홈. 사라진 폴더는 건너뛴다.
+        let defaults = UserDefaults.standard
+        let candidates = [
+            defaults.volatileDomain(forName: UserDefaults.argumentDomain)[defaultsKey] as? String,
+            defaults.string(forKey: Self.startKey(defaultsKey)),
+            defaults.string(forKey: defaultsKey),
+        ]
+        let folder = candidates.compactMap { $0 }.filter { !$0.isEmpty }
+            .map { URL(filePath: $0, directoryHint: .isDirectory) }
+            .first { FileSystem.isDirectory($0.resolvingSymlinksInPath()) }
             ?? FileManager.default.homeDirectoryForCurrentUser
         state = PanelState(folder: folder)
         // 지난번 탭들. 선택된 탭은 위에서 정한 폴더로 연다.
-        let defaults = UserDefaults.standard
         let savedTabs = (defaults.stringArray(forKey: defaultsKey + "Tabs") ?? [])
             .map { URL(filePath: $0, directoryHint: .isDirectory) }
             .filter { FileSystem.isDirectory($0.resolvingSymlinksInPath()) }
@@ -51,6 +57,9 @@ final class PanelModel {
         if tabs.isEmpty { tabs = [state] } else { tabs[selectedTab] = state }
         navigate(.reload)
     }
+
+    /// 설정 → 일반의 시작 폴더 키. 값이 없거나 비어 있으면 마지막으로 본 폴더에서 시작한다.
+    static func startKey(_ defaultsKey: String) -> String { defaultsKey + "Start" }
 
     /// 탭 제목에 쓸 폴더 이름. 선택된 탭은 현재 상태를 쓴다.
     func tabFolder(_ index: Int) -> URL { index == selectedTab ? state.folder : tabs[index].folder }

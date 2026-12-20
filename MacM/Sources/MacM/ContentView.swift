@@ -262,6 +262,62 @@ struct StatusBar: View {
     }
 }
 
+/// 패널 하나의 시작 폴더: 마지막으로 본 폴더, 또는 직접 고른 폴더.
+struct StartFolderRow: View {
+    let title: String
+    let key: String
+    let workspace: Workspace
+    let side: Side
+    @AppStorage private var path: String
+
+    init(title: String, key: String, workspace: Workspace, side: Side) {
+        self.title = title
+        self.key = key
+        self.workspace = workspace
+        self.side = side
+        _path = AppStorage(wrappedValue: "", key)
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("", selection: Binding(
+                    get: { path.isEmpty ? 0 : 1 },
+                    set: { choice in
+                        if choice == 0 { path = "" } else if path.isEmpty { choose() }
+                    })
+                ) {
+                    Text("마지막으로 본 폴더").tag(0)
+                    Text("지정한 폴더").tag(1)
+                }
+                .labelsHidden()
+                .fixedSize()
+                if !path.isEmpty {
+                    HStack {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 16, height: 16)
+                        Text(FavoritesStore.name(for: URL(filePath: path)))
+                            .help(path)
+                        Button("변경…", action: choose)
+                        Button("현재 폴더로") { path = workspace.panel(side).state.folder.path }
+                    }
+                    .font(.callout)
+                }
+            }
+        }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "선택"
+        panel.message = "앱을 열 때 처음 보여 줄 폴더를 고르세요."
+        panel.directoryURL = URL(filePath: path.isEmpty ? workspace.panel(side).state.folder.path : path)
+        if panel.runModal() == .OK, let url = panel.url { path = url.path }
+    }
+}
+
 struct SettingsView: View {
     let workspace: Workspace
     @AppStorage(KeyMode.defaultsKey) private var mode: KeyMode = .mac
@@ -290,6 +346,14 @@ struct SettingsView: View {
             Text("보기 메뉴의 ⌘+ / ⌘− / ⌘0으로도 바꿀 수 있습니다. 행 높이와 아이콘도 함께 바뀝니다.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            StartFolderRow(title: "왼쪽 패널 시작 폴더:", key: PanelModel.startKey("leftFolder"), workspace: workspace, side: .left)
+            StartFolderRow(title: "오른쪽 패널 시작 폴더:", key: PanelModel.startKey("rightFolder"), workspace: workspace, side: .right)
+            Text("앱을 열 때 처음 보여 줄 폴더입니다. 지정한 폴더가 사라졌으면 마지막으로 본 폴더에서 시작합니다.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
         .frame(width: 460)
