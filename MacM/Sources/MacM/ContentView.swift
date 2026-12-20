@@ -5,10 +5,12 @@ struct ContentView: View {
     let workspace: Workspace
 
     var body: some View {
-        HSplitView {
+        HStack(spacing: 0) {
             if workspace.showsSidebar {
+                // 분할 막대로 두면 처음 너비가 창의 4분의 1쯤으로 잡혀 너무 넓다. Finder 사이드바 정도로 고정한다.
                 Sidebar(workspace: workspace)
-                    .frame(minWidth: 150, idealWidth: 190, maxWidth: 320)
+                    .frame(width: 170)
+                Divider()
             }
             panels
         }
