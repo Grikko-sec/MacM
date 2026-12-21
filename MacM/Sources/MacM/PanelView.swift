@@ -58,6 +58,8 @@ final class PanelView: NSView {
     /// Quick Look에 보여 줄 항목.
     private var previewURLs: [URL] = []
     private var folderPeek: NSPopover?
+    /// 마우스 옆 버튼(뒤로·앞으로). 이 앱 안의 클릭만 본다.
+    private var mouseMonitor: Any?
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -290,6 +292,25 @@ final class PanelView: NSView {
         super.viewDidMoveToWindow()
         wasActive = nil
         render()
+        if window == nil, let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        } else if window != nil, mouseMonitor == nil {
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.handleMouseSideButton(event) ?? false } ? nil : event
+            }
+        }
+    }
+
+    /// 마우스 뒤로(3번)·앞으로(4번) 버튼: 포인터가 있는 패널에서 뒤로·앞으로 간다.
+    private func handleMouseSideButton(_ event: NSEvent) -> Bool {
+        guard event.window === window, bounds.contains(convert(event.locationInWindow, from: nil)) else { return false }
+        switch event.buttonNumber {
+        case 3: historyClicked(.back)
+        case 4: historyClicked(.forward)
+        default: return false
+        }
+        return true
     }
 
     // MARK: 상태 반영
@@ -817,7 +838,10 @@ final class PanelView: NSView {
             let frame = grid.frameForItem(at: row)
             popover.show(relativeTo: frame, of: grid, preferredEdge: .maxX)
         } else {
-            popover.show(relativeTo: table.rect(ofRow: row + rowOffset), of: table, preferredEdge: .maxX)
+            // 폴더 이름 바로 아래에 띄운다(행 오른쪽 끝에 띄우면 반대편 패널을 가린다).
+            let rect = table.rect(ofRow: row + rowOffset)
+            let anchor = NSRect(x: rect.minX + fontSize * 2, y: rect.minY, width: fontSize * 8, height: rect.height)
+            popover.show(relativeTo: anchor, of: table, preferredEdge: .maxY)
         }
         folderPeek = popover
     }
@@ -1235,7 +1259,7 @@ extension PanelView: NSSearchFieldDelegate {
 
 // MARK: - 폴더 미리보기
 
-/// 폴더의 직계 항목을 최대 50개까지 보여 준다. 하위 폴더 용량은 계산하지 않는다.
+/// Space로 보는 폴더 미리보기: 직계 항목을 최대 200개까지 크기·수정일과 함께 보여 준다. 하위 폴더 용량은 계산하지 않는다.
 struct FolderPeekView: View {
     let folder: URL
     let showHidden: Bool
@@ -1246,8 +1270,12 @@ struct FolderPeekView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(FileManager.default.displayName(atPath: folder.path), systemImage: "folder")
-                .font(.system(size: fontSize, weight: .semibold))
+            HStack {
+                Label(FileManager.default.displayName(atPath: folder.path), systemImage: "folder")
+                    .font(.system(size: fontSize, weight: .semibold))
+                Spacer()
+                if items != nil { Text("항목 \(total)개").foregroundStyle(.secondary) }
+            }
             if let error {
                 Text(error).foregroundStyle(.secondary)
             } else if let items {
@@ -1262,12 +1290,20 @@ struct FolderPeekView: View {
                                         .resizable()
                                         .frame(width: fontSize + 2, height: fontSize + 2)
                                     Text(item.name).lineLimit(1).truncationMode(.middle)
+                                    Spacer(minLength: 12)
+                                    Text(item.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "--")
+                                        .foregroundStyle(.secondary).monospacedDigit()
+                                        .frame(width: fontSize * 5, alignment: .trailing)
+                                    Text(item.modified.map { $0.formatted(date: .numeric, time: .omitted) } ?? "")
+                                        .foregroundStyle(.secondary).monospacedDigit()
+                                        .frame(width: fontSize * 6.5, alignment: .trailing)
                                 }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxHeight: 360)
+                    // 스크롤 칸은 스스로 높이를 정하지 않아 한 줄로 줄어드므로, 항목 수만큼 높이를 준다(최대 480).
+                    .frame(height: min(480, CGFloat(items.count) * (fontSize * 1.35 + 4) + 4))
                 }
                 if total > items.count {
                     Text("외 \(total - items.count)개").foregroundStyle(.secondary)
@@ -1278,7 +1314,7 @@ struct FolderPeekView: View {
         }
         .font(.system(size: fontSize - 1))
         .padding(14)
-        .frame(width: 320)
+        .frame(width: max(460, fontSize * 32))
         .task {
             let folder = folder
             let result = await Task.detached { Result(catching: { try DirectoryReader.read(folder) }) }.value
@@ -1286,7 +1322,7 @@ struct FolderPeekView: View {
             case .success(let all):
                 let visible = all.filter { showHidden || !$0.isHidden }.sorted(by: FileItem.order(by: .name, ascending: true))
                 total = visible.count
-                items = Array(visible.prefix(50))
+                items = Array(visible.prefix(200))
             case .failure(let failure):
                 error = failure.localizedDescription
             }
