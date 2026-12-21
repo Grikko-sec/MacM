@@ -58,6 +58,7 @@ final class PanelView: NSView {
     /// Quick Look에 보여 줄 항목.
     private var previewURLs: [URL] = []
     private var folderPeek: NSPopover?
+    private var peekedID: FileItem.ID?
     /// 마우스 옆 버튼(뒤로·앞으로). 이 앱 안의 클릭만 본다.
     private var mouseMonitor: Any?
 
@@ -296,15 +297,22 @@ final class PanelView: NSView {
             NSEvent.removeMonitor(mouseMonitor)
             self.mouseMonitor = nil
         } else if window != nil, mouseMonitor == nil {
-            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { [weak self] event in
+            // Logi Options+ 같은 마우스 프로그램은 옆 버튼을 '쓸어넘기기(swipe)'로 보낸다.
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .swipe]) { [weak self] event in
                 MainActor.assumeIsolated { self?.handleMouseSideButton(event) ?? false } ? nil : event
             }
         }
     }
 
-    /// 마우스 뒤로(3번)·앞으로(4번) 버튼: 포인터가 있는 패널에서 뒤로·앞으로 간다.
+    /// 마우스 뒤로(3번)·앞으로(4번) 버튼과 좌우 쓸어넘기기: 포인터가 있는 패널에서 뒤로·앞으로 간다.
     private func handleMouseSideButton(_ event: NSEvent) -> Bool {
         guard event.window === window, bounds.contains(convert(event.locationInWindow, from: nil)) else { return false }
+        if event.type == .swipe {
+            // 사파리처럼 deltaX가 양수면 뒤로, 음수면 앞으로.
+            guard event.deltaX != 0 else { return false }
+            historyClicked(event.deltaX > 0 ? .back : .forward)
+            return true
+        }
         switch event.buttonNumber {
         case 3: historyClicked(.back)
         case 4: historyClicked(.forward)
@@ -409,6 +417,10 @@ final class PanelView: NSView {
             startRename()
         }
         if cursorChanged, isControllingPreview { reloadPreview() }
+        if cursorChanged, let peek = folderPeek, peek.isShown, peekedID != state.cursor {
+            peek.close()
+            folderPeek = nil
+        }
 
         let showSearch = filterVisible || !state.filter.isEmpty
         if searchField.isHidden == showSearch { searchField.isHidden = !showSearch }
@@ -786,19 +798,24 @@ final class PanelView: NSView {
 
     /// Space(클래식 V)·⌘Y: 파일은 Quick Look, 폴더는 직계 항목 목록을 보여 준다. 다시 누르면 닫는다.
     private func togglePreview() {
+        let item = panel.state.cursorItem
+        let wantsPeek = panel.state.marked.isEmpty && item?.isFolder == true
+        // 떠 있는 미리보기는 닫는다. 같은 것을 다시 누른 때만 여기서 끝내고,
+        // 다른 항목(파일 미리보기가 떠 있는데 폴더에서 누름 등)이면 닫고 새로 띄운다.
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
             QLPreviewPanel.shared().orderOut(nil)
-            return
+            if !wantsPeek { return }
         }
         if let peek = folderPeek, peek.isShown {
             peek.close()
-            return
+            folderPeek = nil
+            if peekedID == item?.id { return }
         }
-        guard let item = panel.state.cursorItem else {
+        guard let item else {
             NSSound.beep()
             return
         }
-        if panel.state.marked.isEmpty, item.isFolder {
+        if wantsPeek {
             showFolderPeek(item)
         } else {
             QLPreviewPanel.shared().makeKeyAndOrderFront(nil)
@@ -844,6 +861,7 @@ final class PanelView: NSView {
             popover.show(relativeTo: anchor, of: table, preferredEdge: .maxY)
         }
         folderPeek = popover
+        peekedID = item.id
     }
 
     // MARK: 마우스
