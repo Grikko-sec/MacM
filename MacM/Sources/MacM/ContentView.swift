@@ -241,13 +241,16 @@ struct Sidebar: View {
                     .foregroundStyle(Color.accentColor)
                     .frame(width: side, height: side)
             }
+            // 여백까지 눌리는 자리에 넣고, 목록 행의 바깥 여백은 없앤다.
+            // (여백이 단추 밖에 있으면 행의 위아래·양옆을 눌러도 아무 일도 일어나지 않았다.)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.vertical, 2)
-        .padding(.horizontal, 4)
-        .background(selected ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .listRowInsets(EdgeInsets())
     }
 }
 

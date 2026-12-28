@@ -58,6 +58,7 @@ final class PanelView: NSView {
     /// Quick Look에 보여 줄 항목.
     private var previewURLs: [URL] = []
     private var folderPeek: NSPopover?
+    private var shownFavorite: Bool?
     /// 뒤로·앞으로 버튼을 우클릭하면 보이는 최근 폴더 목록.
     private let recentMenu = NSMenu()
     private var peekedID: FileItem.ID?
@@ -373,10 +374,14 @@ final class PanelView: NSView {
         let fullPath = state.cursorItem?.url.path ?? state.folder.path
         if pathLabel.stringValue != fullPath { pathLabel.stringValue = fullPath }
         let isFavorite = workspace.favorites.contains(state.folder)
-        favoriteButton.image = NSImage(
-            systemSymbolName: isFavorite ? "star.fill" : "star",
-            accessibilityDescription: isFavorite ? "즐겨찾기에 있음" : "즐겨찾기")
-        favoriteButton.contentTintColor = isFavorite ? .systemYellow : .secondaryLabelColor
+        // 바뀐 때만 그림을 바꾼다. 매번 바꾸면 커서만 움직여도 창 전체 배치를 다시 계산한다.
+        if isFavorite != shownFavorite {
+            shownFavorite = isFavorite
+            favoriteButton.image = NSImage(
+                systemSymbolName: isFavorite ? "star.fill" : "star",
+                accessibilityDescription: isFavorite ? "즐겨찾기에 있음" : "즐겨찾기")
+            favoriteButton.contentTintColor = isFavorite ? .systemYellow : .secondaryLabelColor
+        }
 
         let sort = [NSSortDescriptor(key: state.sortKey.rawValue, ascending: state.ascending)]
         if table.sortDescriptors != sort {
