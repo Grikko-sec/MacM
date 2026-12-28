@@ -246,3 +246,13 @@ private func item(_ name: String, folder: Bool = false, size: Int64? = 1, modifi
         #expect(FileTags.read(b).isEmpty)
     }
 }
+
+struct RecentFoldersTests {
+    @Test func 새_폴더는_맨_앞에_오고_중복은_없어지고_개수는_제한된다() {
+        var list: [String] = []
+        for path in ["/a", "/b", "/c", "/b"] { list = RecentFolders.adding(path, to: list, limit: 3) }
+        #expect(list == ["/b", "/c", "/a"])
+        list = RecentFolders.adding("/d", to: list, limit: 3)
+        #expect(list == ["/d", "/b", "/c"])
+    }
+}

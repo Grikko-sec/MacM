@@ -236,6 +236,35 @@ private func run(_ request: OperationRequest, cancel: CancellationFlag = Cancell
         #expect(second.lastPathComponent == "새로운 폴더 2")
     }
 
+    @Test func 새_파일은_비어_있고_빈_이름을_찾는다() throws {
+        let box = try Sandbox()
+        let first = try FileActions.createFile(in: box.dst)
+        let second = try FileActions.createFile(in: box.dst)
+        #expect(first.lastPathComponent == "새로운 텍스트 파일.txt")
+        #expect(second.lastPathComponent == "새로운 텍스트 파일 2.txt")
+        #expect(try Data(contentsOf: first).isEmpty)
+    }
+
+    @Test func 복제는_복사본_이름을_붙인다() throws {
+        let box = try Sandbox()
+        let file = box.src.appending(path: "보고서.txt")
+        try Data("내용".utf8).write(to: file)
+        let folder = try FileActions.createFolder(in: box.src, name: "폴더")
+        try Data("x".utf8).write(to: folder.appending(path: "안.txt"))
+        let env = box.src.appending(path: ".env")
+        try Data().write(to: env)
+
+        let copy1 = try FileActions.duplicate(file)
+        let copy2 = try FileActions.duplicate(file)
+        #expect(copy1.lastPathComponent == "보고서 복사본.txt")
+        #expect(copy2.lastPathComponent == "보고서 복사본 2.txt")
+        #expect(try String(contentsOf: copy1, encoding: .utf8) == "내용")
+        let folderCopy = try FileActions.duplicate(folder)
+        #expect(folderCopy.lastPathComponent == "폴더 복사본")
+        #expect(FileManager.default.fileExists(atPath: folderCopy.appending(path: "안.txt").path))
+        #expect(try FileActions.duplicate(env).lastPathComponent == ".env 복사본")
+    }
+
     @Test func 번호_규칙() {
         let taken: Set = ["a.txt", "a 2.txt", "폴더", ".env"]
         #expect(FileNaming.uniqueName(for: "a.txt") { taken.contains($0) } == "a 3.txt")

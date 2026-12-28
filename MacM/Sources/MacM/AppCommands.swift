@@ -14,6 +14,9 @@ struct AppCommands: Commands {
             Button("새로운 폴더") { run(.newFolder) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(off)
+            Button("새로운 텍스트 파일") { run(.newFile) }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(off)
             Button("새 탭") { run(.newTab) }
                 .keyboardShortcut("t", modifiers: [.command, .option])
                 .disabled(off || workspace.active.tabs.count >= PanelModel.maxTabs)
@@ -23,6 +26,7 @@ struct AppCommands: Commands {
             Divider()
             Button("열기") { run(.enter) }.keyboardShortcut(.downArrow, modifiers: .command).disabled(off)
             Button("이름 변경") { run(.rename) }.disabled(off)
+            Button("복제") { run(.duplicate) }.keyboardShortcut("d").disabled(off)
             Button("미리보기") { run(.preview) }.keyboardShortcut("y").disabled(off)
             Button("정보 보기") { run(.info) }.keyboardShortcut("i").disabled(off)
             Button("Finder에서 보기") { run(.revealInFinder) }.disabled(off)
@@ -92,6 +96,19 @@ struct AppCommands: Commands {
             Button("앞으로") { run(.forward) }.keyboardShortcut("]").disabled(off)
             Button("상위 폴더") { run(.parent) }.keyboardShortcut(.upArrow, modifiers: .command).disabled(off)
             Button("패널 전환 (⇥)") { workspace.toggleActive() }.disabled(off)
+            Button("반대편을 같은 폴더로") { run(.syncOtherPanel) }.keyboardShortcut("o", modifiers: [.command, .control]).disabled(off)
+            Button("좌우 패널 바꾸기") { run(.swapPanels) }.keyboardShortcut("u", modifiers: [.command, .control]).disabled(off)
+            Menu("최근 폴더") {
+                ForEach(workspace.recentFolders, id: \.self) { folder in
+                    Button(FileManager.default.displayName(atPath: folder.path)) { workspace.go(to: folder) }
+                        .disabled(off)
+                }
+                if !workspace.recentFolders.isEmpty {
+                    Divider()
+                    Button("최근 폴더 지우기") { workspace.clearRecentFolders() }
+                }
+            }
+            .disabled(workspace.recentFolders.isEmpty)
             Divider()
             Button("경로로 이동…") { run(.goToPath) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(off)
             place("홈", FileManager.default.homeDirectoryForCurrentUser, "h")

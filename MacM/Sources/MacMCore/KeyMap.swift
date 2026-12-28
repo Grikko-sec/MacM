@@ -11,6 +11,7 @@ public enum Command: String, Sendable {
     case copyPath, pasteMove, revealInFinder, addFavorite
     case calculateSizes, compare, batchRename, compress, extract, info, openTerminal, eject
     case newTab, closeTab, nextTab, previousTab, toggleView
+    case duplicate, newFile, syncOtherPanel, swapPanels
 }
 
 public struct KeyModifiers: OptionSet, Hashable, Sendable {
@@ -25,6 +26,9 @@ public struct KeyModifiers: OptionSet, Hashable, Sendable {
 /// 물리 키 위치(QWERTY 기준, macOS 가상 키 코드). 한글 입력 상태와 관계없이 같은 키로 인식한다.
 public enum KeyCode {
     public static let s: UInt16 = 1
+    public static let d: UInt16 = 2
+    public static let o: UInt16 = 31
+    public static let u: UInt16 = 32
     public static let f: UInt16 = 3
     public static let w: UInt16 = 13
     public static let e: UInt16 = 14
@@ -92,6 +96,10 @@ public enum KeyMap {
         Chord(KeyCode.tab, .control): .nextTab,
         Chord(KeyCode.tab, [.control, .shift]): .previousTab,
         Chord(KeyCode.i, [.command, .control]): .toggleView,
+        Chord(KeyCode.d, .command): .duplicate,
+        Chord(KeyCode.n, [.command, .option]): .newFile,
+        Chord(KeyCode.o, [.command, .control]): .syncOtherPanel,
+        Chord(KeyCode.u, [.command, .control]): .swapPanels,
     ]
 
     private static let mac: [Chord: Command] = [

@@ -14,6 +14,16 @@ final class FileGridView: NSCollectionView, NSUserInterfaceValidations {
     /// 우클릭한 칸. 빈 곳이면 -1.
     private(set) var clickedIndex = -1
 
+    // 창이 뒤에 있을 때의 첫 클릭도 항목을 고르게 한다(Finder와 같다).
+    // 셀 안의 글자·아이콘은 첫 클릭을 받지 않으므로, 창이 키 창이 아닐 때는 목록이 직접 받는다.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let view = super.hitTest(point)
+        if window?.isKeyWindow == false, let view, view !== self, view.isDescendant(of: self) { return self }
+        return view
+    }
+
     @objc func undo(_ sender: Any?) {
         if onUndo?.canUndo == true { onUndo?.undo() } else { NSSound.beep() }
     }

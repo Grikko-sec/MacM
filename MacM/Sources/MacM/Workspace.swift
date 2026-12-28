@@ -40,6 +40,8 @@ final class PanelModel {
     @ObservationIgnored private var watchedPath: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var sizeCancel: CancellationFlag?
+    /// 다른 폴더로 옮겨 갈 때마다 부른다(최근 폴더 기록).
+    @ObservationIgnored var onVisit: ((URL) -> Void)?
 
     init(defaultsKey: String) {
         self.defaultsKey = defaultsKey
@@ -151,6 +153,7 @@ final class PanelModel {
             if request.kind != .reload {
                 isFilterVisible = false
                 saveTabs()
+                onVisit?(state.folder)
             }
             watch(state.folder)
             updateFreeSpace()
@@ -352,6 +355,9 @@ final class Workspace {
     @ObservationIgnored private var volumeObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var askedNotificationPermission = false
     var activeSide: Side = .left
+    /// 최근에 연 폴더(두 패널 함께, 새것부터). 이동 메뉴와 뒤로 버튼 우클릭에서 보인다.
+    private(set) var recentFolders: [URL] = (UserDefaults.standard.stringArray(forKey: "recentFolders") ?? [])
+        .map { URL(filePath: $0, directoryHint: .isDirectory) }
     private(set) var notice: String?
     private var noticeToken = 0
 
@@ -361,6 +367,8 @@ final class Workspace {
         right = PanelModel(defaultsKey: "rightFolder")
         queue.onFinish = { [weak self] request, report in self?.operationFinished(request, report) }
         undoManager.levelsOfUndo = 50
+        left.onVisit = { [weak self] in self?.noteVisit($0) }
+        right.onVisit = { [weak self] in self?.noteVisit($0) }
         reloadVolumes()
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
@@ -393,6 +401,30 @@ final class Workspace {
         let side = side ?? activeSide
         activeSide = side
         panel(side).navigate(.open, to: folder, select: select)
+    }
+
+    /// 반대편 패널을 이 패널의 폴더로 연다.
+    func syncOtherPanel(from side: Side) {
+        panel(side.other).navigate(.open, to: panel(side).state.folder)
+    }
+
+    /// 왼쪽·오른쪽 패널의 폴더를 서로 바꾼다. 활성 패널은 그대로 둔다.
+    func swapPanels() {
+        let leftFolder = left.state.folder, rightFolder = right.state.folder
+        guard leftFolder.path != rightFolder.path else { return }
+        left.navigate(.open, to: rightFolder)
+        right.navigate(.open, to: leftFolder)
+    }
+
+    private func noteVisit(_ folder: URL) {
+        let paths = RecentFolders.adding(folder.path, to: recentFolders.map(\.path))
+        recentFolders = paths.map { URL(filePath: $0, directoryHint: .isDirectory) }
+        UserDefaults.standard.set(paths, forKey: "recentFolders")
+    }
+
+    func clearRecentFolders() {
+        recentFolders = []
+        UserDefaults.standard.removeObject(forKey: "recentFolders")
     }
 
     func adjustFont(by delta: Double) {

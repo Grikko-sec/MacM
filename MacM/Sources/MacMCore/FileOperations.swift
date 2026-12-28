@@ -187,6 +187,31 @@ public enum FileActions {
         }
     }
 
+    /// 빈 파일을 만든다. 이름이 있으면 ‘이름 2.txt’처럼 번호를 붙인다.
+    @discardableResult
+    public static func createFile(in folder: URL, name: String = "새로운 텍스트 파일.txt") throws -> URL {
+        let target = folder.appending(path: FileNaming.uniqueName(for: name, in: folder))
+        guard FileManager.default.createFile(atPath: target.path, contents: Data()) else {
+            throw FileActionError("‘\(target.lastPathComponent)’ 파일을 만들 수 없습니다.")
+        }
+        return target
+    }
+
+    /// Finder처럼 같은 폴더에 ‘이름 복사본.확장자’(있으면 ‘이름 복사본 2.확장자’)로 복제한다.
+    @discardableResult
+    public static func duplicate(_ url: URL) throws -> URL {
+        let folder = url.deletingLastPathComponent()
+        let name = url.lastPathComponent
+        let ext = url.pathExtension
+        // 확장자가 없거나 ‘.env’처럼 점으로 시작하는 이름은 끝에 붙인다.
+        let copyName = ext.isEmpty || name == "." + ext
+            ? name + " 복사본"
+            : String(name.dropLast(ext.count + 1)) + " 복사본." + ext
+        let target = folder.appending(path: FileNaming.uniqueName(for: copyName, in: folder))
+        try FileManager.default.copyItem(at: url, to: target)
+        return target
+    }
+
     @discardableResult
     public static func createFolder(in folder: URL, name: String = "새로운 폴더") throws -> URL {
         let target = folder.appending(path: FileNaming.uniqueName(for: name, in: folder), directoryHint: .isDirectory)

@@ -58,6 +58,8 @@ final class PanelView: NSView {
     /// Quick Look에 보여 줄 항목.
     private var previewURLs: [URL] = []
     private var folderPeek: NSPopover?
+    /// 뒤로·앞으로 버튼을 우클릭하면 보이는 최근 폴더 목록.
+    private let recentMenu = NSMenu()
     private var peekedID: FileItem.ID?
     /// 마우스 옆 버튼(뒤로·앞으로). 이 앱 안의 클릭만 본다.
     private var mouseMonitor: Any?
@@ -135,8 +137,10 @@ final class PanelView: NSView {
             button.refusesFirstResponder = true
             button.target = self
             button.action = action
-            button.toolTip = title
+            button.toolTip = title + " · 우클릭: 최근 폴더"
+            button.menu = recentMenu
         }
+        recentMenu.delegate = self
 
         viewControl.segmentCount = 2
         viewControl.setImage(NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "목록 보기"), forSegment: 0)
@@ -390,6 +394,14 @@ final class PanelView: NSView {
             grid.reloadData()
             isSyncingSelection = false
             shownCursor = nil  // 다시 읽은 뒤 커서 칸이 보이게 한다.
+        } else if renaming == nil, hasParentRow == (state.folder.path != "/"), state.visible != shownItems,
+            state.marked == shownMarks, state.folderSizes == shownSizes, state.visible.map(\.id) == shownItems.map(\.id)
+        {
+            // 같은 항목이 같은 순서로 있고 크기·날짜 같은 내용만 바뀌었다(동기화·다른 앱의 저장 등).
+            // 바뀐 행만 다시 그려서, 그 사이의 클릭·더블클릭이 끊기지 않게 한다.
+            let changed = IndexSet(state.visible.indices.filter { state.visible[$0] != shownItems[$0] }.map { $0 + rowOffset })
+            shownItems = state.visible
+            table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
         } else if renaming == nil, state.visible != shownItems || hasParentRow != (state.folder.path != "/") {
             shownItems = state.visible
             hasParentRow = state.folder.path != "/"
@@ -563,6 +575,10 @@ final class PanelView: NSView {
         case .deletePermanently: workspace.request(.deletePermanently, from: side)
         case .rename: startRename()
         case .newFolder: createFolder()
+        case .newFile: createFile()
+        case .duplicate: duplicateTargets()
+        case .syncOtherPanel: workspace.syncOtherPanel(from: side)
+        case .swapPanels: workspace.swapPanels()
         case .preview: togglePreview()
         case .recursiveSearch: workspace.dialog = .search(side)
         case .goToPath: workspace.dialog = .goToPath(side)
@@ -728,6 +744,42 @@ final class PanelView: NSView {
         }
     }
 
+    private func createFile() {
+        do {
+            let file = try FileActions.createFile(in: panel.state.folder)
+            workspace.record(ReversibleChange(name: "새로운 텍스트 파일", trash: [file]))
+            pendingRenameID = file.path
+            panel.refresh(select: file.path)
+        } catch {
+            NSSound.beep()
+            workspace.show(error.localizedDescription)
+        }
+    }
+
+    /// ⌘D: 고른 항목을 같은 폴더에 ‘복사본’으로 복제한다. 큰 폴더도 멈추지 않게 따로 복사한다.
+    private func duplicateTargets() {
+        let sources = panel.state.targets.map(\.url)
+        guard !sources.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        Task {
+            let results = await Task.detached(priority: .userInitiated) {
+                sources.map { source in Result(catching: { try FileActions.duplicate(source) }) }
+            }.value
+            let copies = results.compactMap { try? $0.get() }
+            let failures = results.count - copies.count
+            workspace.record(ReversibleChange(name: "복제", trash: copies))
+            panel.refresh(select: copies.first?.path)
+            if failures > 0 {
+                NSSound.beep()
+                workspace.show("\(failures)개 항목을 복제하지 못했습니다.")
+            } else if copies.count > 1 {
+                workspace.show("\(copies.count)개 항목을 복제했습니다.")
+            }
+        }
+    }
+
     private func showFilter() {
         panel.isFilterVisible = true
         searchField.isHidden = false
@@ -772,6 +824,31 @@ final class PanelView: NSView {
         toggle.target = self
         menu.addItem(toggle)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: favoriteButton.bounds.maxY + 4), in: favoriteButton)
+    }
+
+    private func fillRecentMenu(_ menu: NSMenu) {
+        menu.addItem(.sectionHeader(title: "최근 폴더"))
+        let folders = workspace.recentFolders.filter { $0.path != panel.state.folder.path }
+        if folders.isEmpty {
+            let empty = NSMenuItem(title: "없음", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        }
+        for folder in folders {
+            let item = NSMenuItem(
+                title: FileManager.default.displayName(atPath: folder.path), action: #selector(openRecent(_:)), keyEquivalent: "")
+            item.representedObject = folder
+            item.target = self
+            item.image = NSWorkspace.shared.icon(forFile: folder.path)
+            item.image?.size = NSSize(width: 16, height: 16)
+            item.toolTip = folder.path
+            menu.addItem(item)
+        }
+    }
+
+    @objc private func openRecent(_ sender: NSMenuItem) {
+        guard let folder = sender.representedObject as? URL else { return }
+        workspace.go(to: folder, side: side)
     }
 
     @objc private func openFavorite(_ sender: NSMenuItem) {
@@ -1107,6 +1184,10 @@ extension PanelView: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         activate()
+        if menu === recentMenu {
+            fillRecentMenu(menu)
+            return
+        }
         // ‘..’ 행을 우클릭하면 빈 곳과 같은 메뉴.
         let row = isIcons ? grid.clickedIndex : (itemIndex(row: table.clickedRow) ?? -1)
         // 표시되지 않은 행을 누르면 그 행으로 커서를 옮긴다(Finder와 같다).
@@ -1137,6 +1218,7 @@ extension PanelView: NSMenuDelegate {
             }
             menu.addItem(.separator())
             add("이름 변경", .rename)
+            add("복제", .duplicate)
             add("반대편에 복사…", .copy)
             add("반대편으로 이동…", .move)
             add("반대편에 압축", .compress)
@@ -1153,6 +1235,7 @@ extension PanelView: NSMenuDelegate {
             menu.addItem(tagMenu())
         } else {
             add("새로운 폴더", .newFolder)
+            add("새로운 텍스트 파일", .newFile)
             let paste = NSMenuItem(title: "붙여넣기", action: #selector(contextPaste), keyEquivalent: "")
             paste.target = self
             paste.isEnabled = !Workspace.pasteboardFiles.isEmpty
