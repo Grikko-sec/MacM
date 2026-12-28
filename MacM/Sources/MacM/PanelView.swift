@@ -59,6 +59,8 @@ final class PanelView: NSView {
     private var previewURLs: [URL] = []
     private var folderPeek: NSPopover?
     private var shownFavorite: Bool?
+    private var peekMonitor: Any?
+    private var peekResignObserver: (any NSObjectProtocol)?
     /// 뒤로·앞으로 버튼을 우클릭하면 보이는 최근 폴더 목록.
     private let recentMenu = NSMenu()
     private var peekedID: FileItem.ID?
@@ -434,10 +436,7 @@ final class PanelView: NSView {
             startRename()
         }
         if cursorChanged, isControllingPreview { reloadPreview() }
-        if cursorChanged, let peek = folderPeek, peek.isShown, peekedID != state.cursor {
-            peek.close()
-            folderPeek = nil
-        }
+        if cursorChanged, folderPeek != nil, peekedID != state.cursor { closeFolderPeek() }
 
         let showSearch = filterVisible || !state.filter.isEmpty
         if searchField.isHidden == showSearch { searchField.isHidden = !showSearch }
@@ -573,7 +572,11 @@ final class PanelView: NSView {
         case .filter: showFilter()
         case .toggleHidden: panel.toggleHidden()
         case .escape:
-            if !panel.escape() { return false }
+            if folderPeek != nil {
+                closeFolderPeek()
+            } else if !panel.escape() {
+                return false
+            }
         case .copy: workspace.request(.copy, from: side)
         case .move: workspace.request(.move, from: side)
         case .trash: workspace.request(.trash, from: side)
@@ -888,9 +891,8 @@ final class PanelView: NSView {
             QLPreviewPanel.shared().orderOut(nil)
             if !wantsPeek { return }
         }
-        if let peek = folderPeek, peek.isShown {
-            peek.close()
-            folderPeek = nil
+        if folderPeek != nil {
+            closeFolderPeek()
             if peekedID == item?.id { return }
         }
         guard let item else {
@@ -930,7 +932,9 @@ final class PanelView: NSView {
     private func showFolderPeek(_ item: FileItem) {
         guard let row = shownItems.firstIndex(where: { $0.id == item.id }) else { return }
         let popover = NSPopover()
-        popover.behavior = .transient
+        // 스스로 닫히는 방식(transient)은 바깥을 누른 첫 클릭을 닫는 데만 쓰고 삼켜서,
+        // 미리보기를 띄운 뒤 다른 폴더를 누르면 그 클릭이 씹혔다. 직접 닫고 클릭은 그대로 보낸다.
+        popover.behavior = .applicationDefined
         popover.contentViewController = NSHostingController(
             rootView: FolderPeekView(folder: item.url, showHidden: panel.state.showHidden, fontSize: workspace.fontSize))
         if isIcons {
@@ -944,6 +948,28 @@ final class PanelView: NSView {
         }
         folderPeek = popover
         peekedID = item.id
+        peekMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
+            [weak self] event in
+            MainActor.assumeIsolated {
+                // 미리보기 안(목록 스크롤 등)을 누른 것은 그대로 둔다.
+                if let self, event.window !== self.folderPeek?.contentViewController?.view.window { self.closeFolderPeek() }
+            }
+            return event
+        }
+        peekResignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeFolderPeek() }
+        }
+    }
+
+    private func closeFolderPeek() {
+        folderPeek?.close()
+        folderPeek = nil
+        if let peekMonitor { NSEvent.removeMonitor(peekMonitor) }
+        peekMonitor = nil
+        if let peekResignObserver { NotificationCenter.default.removeObserver(peekResignObserver) }
+        peekResignObserver = nil
     }
 
     // MARK: 마우스
