@@ -275,6 +275,11 @@ struct PanelHost: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PanelView { PanelView(workspace: workspace, side: side) }
     func updateNSView(_ nsView: PanelView, context: Context) {}
+    /// 패널은 받은 자리를 그대로 채운다. 크기를 바로 알려 줘서, 갱신 때마다
+    /// SwiftUI가 패널 안의 자동 배치를 다시 풀어 크기를 묻지 않게 한다.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PanelView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 400, height: 300))
+    }
 }
 
 struct StatusBar: View {

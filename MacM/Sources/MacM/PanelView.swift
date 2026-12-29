@@ -1187,42 +1187,50 @@ extension PanelView: NSTableViewDataSource, NSTableViewDelegate {
     private func makeCell(_ id: String, text: Bool, image: CGFloat?) -> NSTableCellView {
         let identifier = NSUserInterfaceItemIdentifier("\(id)-\(Int(fontSize))")
         if let reused = table.makeView(withIdentifier: identifier, owner: nil) as? NSTableCellView { return reused }
-
-        let cell = NSTableCellView()
+        let cell = FileCellView(imageSize: image, hasText: text)
         cell.identifier = identifier
-        var leading = cell.leadingAnchor
-        var constraints: [NSLayoutConstraint] = []
-        if let image {
+        return cell
+    }
+}
+
+/// 목록 칸. 아이콘과 글자 자리를 직접 계산한다.
+/// (자동 배치 규칙을 쓰면 한 화면에 규칙이 천 개를 넘어, 폴더를 옮길 때마다 그것을 다시 푸느라 느렸다.)
+final class FileCellView: NSTableCellView {
+    private let imageSize: CGFloat?
+
+    init(imageSize: CGFloat?, hasText: Bool) {
+        self.imageSize = imageSize
+        super.init(frame: .zero)
+        if imageSize != nil {
             let imageView = NSImageView()
             imageView.imageScaling = .scaleProportionallyUpOrDown
-            imageView.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(imageView)
-            cell.imageView = imageView
-            constraints += [
-                imageView.widthAnchor.constraint(equalToConstant: image),
-                imageView.heightAnchor.constraint(equalToConstant: image),
-                imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                text
-                    ? imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2)
-                    : imageView.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
-            ]
-            leading = imageView.trailingAnchor
+            addSubview(imageView)
+            self.imageView = imageView
         }
-        if text {
+        if hasText {
             let field = NSTextField(labelWithString: "")
-            field.translatesAutoresizingMaskIntoConstraints = false
             field.lineBreakMode = .byTruncatingTail
-            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            cell.addSubview(field)
-            cell.textField = field
-            constraints += [
-                field.leadingAnchor.constraint(equalTo: leading, constant: image == nil ? 2 : 6),
-                field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
-                field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            ]
+            addSubview(field)
+            textField = field
         }
-        NSLayoutConstraint.activate(constraints)
-        return cell
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        var x: CGFloat = 2
+        if let imageView, let size = imageSize {
+            // 글자가 없으면(표시 칸) 가운데, 있으면 왼쪽.
+            let imageX = textField == nil ? ((bounds.width - size) / 2).rounded() : 2
+            imageView.frame = NSRect(x: imageX, y: ((bounds.height - size) / 2).rounded(), width: size, height: size)
+            x = imageX + size + 6
+        }
+        if let textField {
+            let height = ceil(textField.intrinsicContentSize.height)
+            textField.frame = NSRect(x: x, y: ((bounds.height - height) / 2).rounded(), width: max(0, bounds.width - x - 2), height: height)
+        }
     }
 }
 
