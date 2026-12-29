@@ -1,6 +1,7 @@
 import AppKit
 import MacMCore
 import QuickLookUI
+import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -370,7 +371,10 @@ final class PanelView: NSView {
 
         renderTabs()
         renderViewMode()
-        if pathControl.url?.path != state.folder.path { pathControl.url = state.folder }
+        if pathControl.url?.path != state.folder.path {
+            pathControl.url = state.folder
+            applyPathIcons()
+        }
         if backButton.isEnabled == state.backStack.isEmpty { backButton.isEnabled = !state.backStack.isEmpty }
         if forwardButton.isEnabled == state.forwardStack.isEmpty { forwardButton.isEnabled = !state.forwardStack.isEmpty }
         let fullPath = state.cursorItem?.url.path ?? state.folder.path
@@ -983,6 +987,19 @@ final class PanelView: NSView {
         window?.makeFirstResponder(focusView)
     }
 
+    /// 경로 막대가 디스크·특수 폴더 아이콘을 그릴 때 화면이 0.4초쯤 멈추므로(응용 프로그램 폴더 등),
+    /// 아이콘은 따로 만들어 둔 그림으로 바꿔 끼운다. 아직 없으면 기본 폴더 그림을 쓰고, 다 되면 다시 끼운다.
+    private func applyPathIcons() {
+        let shown = pathControl.url?.path
+        for item in pathControl.pathItems {
+            guard let url = item.url else { continue }
+            item.image = PathIcons.image(for: url) { [weak self] in
+                guard let self, self.pathControl.url?.path == shown else { return }
+                self.applyPathIcons()
+            }
+        }
+    }
+
     @objc private func pathClicked() {
         guard let url = pathControl.clickedPathItem?.url, url.path != panel.state.folder.path else { return }
         activate()
@@ -1527,6 +1544,43 @@ enum Tags {
 }
 
 // MARK: - 아이콘
+
+/// 경로 막대용 작은 아이콘. Quick Look으로 따로 만들어 비트맵으로 들고 있는다.
+@MainActor
+enum PathIcons {
+    private static var cache: [String: NSImage] = [:]
+    private static var loading: Set<String> = []
+    /// 기본 폴더 그림. 한 번만 비트맵으로 만든다.
+    private static let placeholder: NSImage = {
+        let size = NSSize(width: 16, height: 16)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSWorkspace.shared.icon(for: .folder).draw(in: rect)
+            return true
+        }
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return image }
+        return NSImage(cgImage: cg, size: size)
+    }()
+
+    static func image(for url: URL, loaded: @escaping @MainActor () -> Void) -> NSImage {
+        if let cached = cache[url.path] { return cached }
+        if !loading.contains(url.path) {
+            loading.insert(url.path)
+            let request = QLThumbnailGenerator.Request(
+                fileAt: url, size: CGSize(width: 16, height: 16),
+                scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .icon)
+            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
+                let cgImage = representation?.cgImage
+                Task { @MainActor in
+                    loading.remove(url.path)
+                    guard let cgImage else { return }
+                    cache[url.path] = NSImage(cgImage: cgImage, size: NSSize(width: 16, height: 16))
+                    loaded()
+                }
+            }
+        }
+        return placeholder
+    }
+}
 
 /// 파일마다 디스크를 읽지 않도록 종류별로 아이콘을 재사용한다. 앱 번들만 개별 아이콘을 읽는다.
 @MainActor
